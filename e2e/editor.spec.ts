@@ -52,8 +52,14 @@ test('combinar dos canciones con fundido cruzado y cambiar el orden', async ({ p
   await studio.tool('Orden');
   const handle = page.getByRole('button', { name: 'Mover Vals' });
   await handle.focus();
+  // Lo que oye un lector de pantalla.
+  const heard = (text: string) => expect(page.getByText(text, { exact: true })).toBeAttached();
   await page.keyboard.press('Space');
+  await heard('Vals, posición 2 de 2.');
+  // dnd-kit recién escucha las flechas en un `setTimeout`: uno pedido después corre después. Una persona nunca llega antes.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
   await page.keyboard.press('ArrowUp');
+  await heard('Vals, posición 1 de 2.');
   await page.keyboard.press('Space');
   await expect(page.getByRole('dialog').getByRole('listitem').first()).toContainText('Vals');
   await page.keyboard.press('Escape');

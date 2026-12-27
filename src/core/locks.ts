@@ -32,6 +32,14 @@ export async function acquireLock(name: string, { waitMs, signal }: LockOptions)
   }
 }
 
+/** Corre `task` con el candado tomado, solo si está libre ya mismo. Sin candados no la corre: no se sabe si otra pestaña lo usa. */
+export async function runIfFree(name: string, task: () => Promise<void>): Promise<void> {
+  const locks: LockManager | undefined = globalThis.navigator?.locks;
+  await locks?.request(name, { ifAvailable: true }, async (lock) => {
+    if (lock) await task();
+  });
+}
+
 /** Los que tiene alguna pestaña en este momento. */
 export async function heldLocks(): Promise<ReadonlySet<string>> {
   const { held = [] } = (await globalThis.navigator?.locks?.query()) ?? {};

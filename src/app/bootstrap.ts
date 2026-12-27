@@ -3,6 +3,7 @@ import { cleanupExports } from '@/core/export';
 import { listenForInstall, registerServiceWorker } from '@/core/pwa';
 import { collectGarbage, isStorageSupported } from '@/core/storage';
 import { syncThemeColor } from '@/core/theme';
+import { defaultName } from '@/features/projects';
 
 /** `false` si el navegador no deja guardar proyectos ni canciones. */
 export async function bootstrap(): Promise<boolean> {
@@ -21,5 +22,7 @@ export async function bootstrap(): Promise<boolean> {
   await collectGarbage().catch(() => undefined);
   // Lo exportado en otra sesión ya se entregó. Después, un archivo listo tiene que poder leerse.
   await cleanupExports().catch(() => undefined);
+  // Las listas ya no los muestran, así que no hace falta esperar. Si la app abre en un editor, el suyo puede ser uno de estos.
+  if (!window.location.pathname.startsWith('/editor/')) void projectsRepo.removeUnused(defaultName()).catch(() => undefined);
   return true;
 }

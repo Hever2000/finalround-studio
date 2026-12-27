@@ -19,6 +19,19 @@ const breakSaving = (page: Page) =>
     Object.assign(window, { repairSaving: () => Object.assign(store, { put }) });
   });
 
+/** Las canciones se decodifican de verdad, pero el final no llega: si no, en un equipo lento terminarían antes de que la prueba salga. */
+const holdImports = (page: Page) =>
+  page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        this.addEventListener('message', (event: MessageEvent<{ type?: string }>) => {
+          if (event.data.type === 'done') event.stopImmediatePropagation();
+        });
+      }
+    };
+  });
+
 test('un cambio seguido de recargar no se pierde', async ({ page }) => {
   const studio = new Studio(page);
   await studio.importFromHome(tango());
@@ -142,9 +155,12 @@ test('con cambios sin guardar pregunta antes de salir, y al reintentar deja ir',
 
 test('salir en medio de una importación pregunta, también con Atrás', async ({ page }) => {
   const studio = new Studio(page);
+  await holdImports(page);
   await page.goto('/');
   await page.getByTestId('file-input').setInputFiles([emptySong('Milonga', 400)]);
   await expect(page.getByRole('progressbar')).toBeVisible();
+  // Recién aparecido, el editor todavía no llegó a registrar que tiene que preguntar.
+  await expect(page.getByText(/^[1-9]\d* %$/)).toBeVisible();
   const dialog = page.getByRole('dialog', { name: '¿Salir del proyecto?' });
   await page.goBack();
   await expect(dialog).toContainText('Se cancelan las canciones');

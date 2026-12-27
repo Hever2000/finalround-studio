@@ -3,6 +3,9 @@ import { isUnused, renameProject } from '@/domain/operations';
 import type { Project } from '@/domain/project';
 import { db } from './database';
 import { readDraft, readDrafts, removeDraft, writeDraft, type Draft } from './drafts';
+import { runIfClosed } from './projectLock';
+
+const HOUR_MS = 3_600_000;
 
 /** Pasa un borrador a la base si es más nuevo que lo guardado. El de un proyecto eliminado se descarta. */
 async function recover({ project, raw }: Draft): Promise<void> {
@@ -13,9 +16,18 @@ async function recover({ project, raw }: Draft): Promise<void> {
   removeDraft(project.id, raw);
 }
 
+/** Nada que perder: ni lo guardado, ni un borrador que no se pudo pasar a la base. */
+function isDisposable(saved: Project, defaultName: string): boolean {
+  const draft = readDraft(saved.id);
+  return isUnused(saved, defaultName) && (!draft || isUnused(draft.project, defaultName));
+}
+
 export const projectsRepo = {
   /** Los últimos editados primero. */
   list: async (): Promise<Project[]> => (await db.projects.orderBy('updatedAt').toArray()).toReversed(),
+
+  /** Los que hay para mostrar. Uno que nadie usó puede seguir guardado: está abierto, o la página se cerró antes de borrarlo. */
+  listUsed: async (defaultName: string): Promise<Project[]> => (await projectsRepo.list()).filter((project) => !isDisposable(project, defaultName)),
 
   get: (id: string): Promise<Project | undefined> => db.projects.get(id),
 
@@ -99,7 +111,17 @@ export const projectsRepo = {
   async removeIfUnused(id: string, defaultName: string): Promise<void> {
     await db.transaction('rw', db.projects, async () => {
       const saved = await db.projects.get(id);
-      if (saved && isUnused(saved, defaultName)) await db.projects.delete(id);
+      if (saved && isDisposable(saved, defaultName)) await db.projects.delete(id);
     });
+  },
+
+  /**
+   * Borra los que nadie usó y quedaron de una página que se cerró antes de hacerlo. Los
+   * abiertos no se tocan, ni los de la última hora: recién creados, pueden estar por abrirse.
+   */
+  async removeUnused(defaultName: string, now = Date.now()): Promise<void> {
+    const old = (await projectsRepo.list()).filter((project) => now - project.updatedAt > HOUR_MS && isDisposable(project, defaultName));
+    // Uno que no se pueda borrar no frena a los demás: se reintenta la próxima vez.
+    await Promise.allSettled(old.map(({ id }) => runIfClosed(id, () => projectsRepo.removeIfUnused(id, defaultName))));
   },
 };

@@ -154,7 +154,7 @@ El inicio ofrece instalar la app: con un botón si el navegador lo permite, o co
 - **El bucle** es de la pieza entera o de un clip, por su id (`Loop`). Se decide al prenderlo: elegir otro no lo cambia, sigue al clip si se mueve o se recorta, y se apaga si el clip desaparece.
 - **Guardado.** Enseguida, o 600 ms después del último valor si se arrastra un control. También al salir o al pasar a segundo plano. Si falla, queda un aviso fijo con la opción de reintentar.
 - **Salir.** Pregunta antes si hay cambios que no se pudieron guardar o canciones importándose, también con el botón Atrás.
-- **Proyectos sin usar.** Uno que se cierra sin canciones, sin cambios y sin nombre propio se borra, si lo guardado también está así.
+- **Proyectos sin usar.** Uno que se cierra sin canciones, sin cambios y sin nombre propio se borra, si lo guardado también está así. La página puede cerrarse antes de llegar a borrarlo: por eso las listas no los muestran (`listUsed`) y al abrir la app se borran los que quedaron (`removeUnused`), salvo los abiertos en otra pestaña, los de la última hora y los que tienen algo en un borrador.
 
 ### Onda
 

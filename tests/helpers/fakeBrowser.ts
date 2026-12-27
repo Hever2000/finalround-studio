@@ -22,20 +22,21 @@ export function stubLocks(): void {
   const held = new Set<string>();
   const queues = new Map<string, (() => void)[]>();
   const locks = {
-    async request(name: string, { signal }: { signal: AbortSignal }, run: () => Promise<void>) {
+    async request(name: string, { signal, ifAvailable }: { signal?: AbortSignal; ifAvailable?: boolean }, run: (lock: { name: string } | null) => Promise<void>) {
       if (held.has(name)) {
+        if (ifAvailable) return run(null);
         await new Promise<void>((resolve, reject) => {
           const queue = queues.get(name) ?? [];
           queues.set(name, queue);
           queue.push(resolve);
-          signal.addEventListener('abort', () => {
+          signal?.addEventListener('abort', () => {
             queues.set(name, queue.filter((waiting) => waiting !== resolve));
             reject(signal.reason as Error);
           });
         });
       }
       held.add(name);
-      await run();
+      await run({ name });
       held.delete(name);
       queues.get(name)?.shift()?.();
     },

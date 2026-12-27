@@ -68,10 +68,20 @@ export class Studio {
   async touch(fingers: readonly Finger[], { hold = false } = {}): Promise<void> {
     this.#touch ??= await this.page.context().newCDPSession(this.page);
     const client = this.#touch;
+    await this.page.evaluate(() => {
+      const reached = new Map<number, number>();
+      Object.assign(window, { reached });
+      window.addEventListener('pointermove', ({ pointerId, clientX }) => reached.set(pointerId, clientX), { capture: true });
+    });
     const points = (progress: number) => fingers.map(({ from, to, y }, id) => ({ id, x: from + (to - from) * progress, y }));
     await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points(0) });
     for (let step = 1; step <= 10; step += 1) await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points(step / 10) });
-    if (!hold) await this.lift();
+    if (!hold) return this.lift();
+    // El navegador entrega los movimientos con el próximo cuadro, y puede tardar más que en responder.
+    await this.page.waitForFunction((targets) => {
+      const reached = [...(window as unknown as { reached: Map<number, number> }).reached.values()];
+      return targets.every((target) => reached.some((x) => Math.abs(x - target) < 1));
+    }, fingers.filter(({ from, to }) => from !== to).map(({ to }) => to));
   }
 
   async lift(): Promise<void> {

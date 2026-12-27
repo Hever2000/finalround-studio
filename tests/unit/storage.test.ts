@@ -64,6 +64,43 @@ describe('un proyecto que nadie usó', () => {
     await projectsRepo.removeIfUnused(project.id, 'Proyecto nuevo');
     expect(await projectsRepo.get(project.id)).toMatchObject(changes);
   });
+
+  // La página puede cerrarse antes de borrarlo.
+  it('no aparece en la lista aunque siga guardado, salvo que un borrador tenga algo', async () => {
+    stubLocalStorage();
+    const [empty, drafted, gala] = [unused(), unused(), { ...projectOf(), name: 'Gala' }];
+    for (const project of [empty, drafted, gala]) await projectsRepo.create(project);
+    projectsRepo.saveDraft({ ...drafted, clips: [clipOf('a', 1000)] });
+    const listed = (await projectsRepo.listUsed('Proyecto nuevo')).map(({ id }) => id);
+    expect(listed.toSorted()).toEqual([drafted.id, gala.id].toSorted());
+  });
+
+  it('al abrir la app se borra, salvo que sea reciente, esté abierto o tenga algo', async () => {
+    stubLocalStorage();
+    stubLocks();
+    const now = Date.now();
+    const old = (changes: Partial<Project> = {}): Project => ({ ...unused(), updatedAt: now - 2 * HOUR, ...changes });
+    const [empty, open, drafted] = [old(), old(), old()];
+    const kept = [open, drafted, old({ updatedAt: now }), old({ clips: [clipOf('a', 1000)] }), old({ name: 'Gala' }), old({ gainDb: 3 })];
+    for (const project of [empty, ...kept]) await projectsRepo.create(project);
+    projectsRepo.saveDraft({ ...drafted, clips: [clipOf('a', 1000)] });
+    const release = await lockProject(open.id);
+
+    await projectsRepo.removeUnused('Proyecto nuevo', now);
+    expect((await projectsRepo.list()).map(({ id }) => id).toSorted()).toEqual(kept.map(({ id }) => id).toSorted());
+
+    release!();
+    await projectsRepo.removeUnused('Proyecto nuevo', now);
+    expect(await projectsRepo.get(open.id)).toBeUndefined();
+  });
+
+  it('sin candados no se borra al abrir la app: no hay cómo saber si está abierto', async () => {
+    vi.stubGlobal('navigator', {});
+    const project = { ...unused(), updatedAt: 0 };
+    await projectsRepo.create(project);
+    await projectsRepo.removeUnused('Proyecto nuevo');
+    expect(await projectsRepo.get(project.id)).toEqual(project);
+  });
 });
 
 const saved = () => ({ ...projectOf(clipOf('a', 1000)), updatedAt: Date.now() - 1000 });

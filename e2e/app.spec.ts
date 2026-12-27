@@ -1,6 +1,27 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { wavSong } from './songs';
 import { Studio } from './studio';
+
+/** Deja los proyectos guardados con dos horas más. Devuelve cuántos hay. */
+const ageProjects = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const opening = indexedDB.open('finalround-studio');
+        opening.addEventListener('error', () => reject(opening.error));
+        opening.addEventListener('success', () => {
+          const transaction = opening.result.transaction('projects', 'readwrite');
+          const reading = transaction.objectStore('projects').getAll();
+          reading.addEventListener('success', () => {
+            for (const project of reading.result) transaction.objectStore('projects').put({ ...project, updatedAt: project.updatedAt - 7_200_000 });
+          });
+          transaction.addEventListener('complete', () => {
+            opening.result.close();
+            resolve(reading.result.length);
+          });
+        });
+      }),
+  );
 
 test('la primera vez, el inicio invita a empezar', async ({ page }) => {
   await page.goto('/');
@@ -27,6 +48,23 @@ test('un proyecto que no se llegó a usar no queda en la lista', async ({ page }
   await page.getByRole('link', { name: 'Volver' }).click();
   await page.goto('/projects');
   await expect(page.getByRole('heading', { name: 'Todavía no guardaste proyectos' })).toBeVisible();
+});
+
+test('si la página se cierra con un proyecto sin usar abierto, tampoco queda en la lista, y después se borra', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Nuevo proyecto' }).click();
+  const empty = page.getByRole('heading', { name: 'Agregá tus canciones' });
+  await expect(empty).toBeVisible();
+  const editor = page.url();
+  await page.goto('/projects');
+  await expect(page.getByRole('heading', { name: 'Todavía no guardaste proyectos' })).toBeVisible();
+
+  // Como si hubieran pasado dos horas: lo reciente no se borra, puede estar abriéndose.
+  expect(await ageProjects(page)).toBe(1);
+  await page.goto(editor);
+  await expect(empty).toBeVisible();
+  await page.goto('/');
+  await expect.poll(() => ageProjects(page)).toBe(0);
 });
 
 test('cambiar el nombre, duplicar y eliminar proyectos', async ({ page }) => {
