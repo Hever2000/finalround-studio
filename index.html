@@ -15,11 +15,18 @@
     <link rel="apple-touch-icon" href="/icons/studio-apple-180.png" />
     <link rel="preload" href="/fonts/golos-text-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <script src="/theme-init.js"></script>
+    <script src="/boot-check.js"></script>
     <style>
       html { background: #0e1633; }
       html[data-theme='light'] { background: #edf0f8; }
       #splash { position: fixed; inset: 0; display: grid; place-items: center; }
       #splash img { width: 96px; height: 96px; border-radius: 22%; }
+      #boot-error { max-width: 26rem; margin: 0 auto; padding: 30vh 1.25rem 2rem; font: 1rem/1.5 system-ui, -apple-system, sans-serif; color: #f3f5ff; }
+      #boot-error h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; font-weight: 700; }
+      #boot-error p { margin: 0.75rem 0 1.25rem; }
+      #boot-error button { min-height: 44px; padding: 0 1.25rem; border: 0; border-radius: 6px; font: inherit; font-weight: 600; color: #0e1633; background: #f3f5ff; }
+      html[data-theme='light'] #boot-error { color: #111a3b; }
+      html[data-theme='light'] #boot-error button { color: #ffffff; background: #16214b; }
     </style>
   </head>
   <body>

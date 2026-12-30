@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatTime, formatTimePrecise, parseTime } from '@/domain/format';
-import { HISTORY_LIMIT, createHistory, push, redo, replacePresent, undo, type History } from '@/domain/history';
+import { HISTORY_LIMIT, createHistory, push, redo, undo, type History } from '@/domain/history';
 import { renameProject } from '@/domain/operations';
 import { projectOf } from '../helpers/projects';
 
@@ -18,10 +18,14 @@ describe('format', () => {
     expect(parseTime(' 1:05,5 ')).toBe(44_100 * 65.5);
     expect(parseTime('90')).toBe(44_100 * 90);
     expect(parseTime('2:00')).toBe(44_100 * 120);
+    expect(parseTime('1.30')).toBe(44_100 * 1.3);
+    expect(parseTime(',5')).toBe(44_100 * 0.5);
+    expect(parseTime('1:5')).toBe(44_100 * 65);
+    expect(parseTime('1:5,5')).toBe(44_100 * 65.5);
   });
 
   it('rechaza lo que no es un tiempo', () => {
-    for (const text of ['', 'abc', '1:60', '1:5', '1:005', '-1:00', '1:00:00', '1:', ':30', '1:00.']) expect(parseTime(text), text).toBeNull();
+    for (const text of ['', 'abc', '1:60', '1:6x', ',', '1:,5', '1:005', '-1:00', '1:00:00', '1:', ':30', '1:00.']) expect(parseTime(text), text).toBeNull();
   });
 });
 
@@ -55,14 +59,6 @@ describe('historial', () => {
   it('un proyecto igual no suma un paso', () => {
     const history = createHistory(start);
     expect(push(history, start)).toBe(history);
-    expect(replacePresent(history, start)).toBe(history);
-  });
-
-  it('un arrastre se deshace de una vez', () => {
-    let history = push(createHistory(start), named('1'));
-    for (const name of ['2', '3', '4']) history = replacePresent(history, named(name));
-    expect(history.present.name).toBe('4');
-    expect(undo(history).present).toBe(start);
   });
 
   it('guarda hasta cien pasos', () => {

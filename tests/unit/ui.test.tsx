@@ -42,6 +42,45 @@ describe('Stepper', () => {
 });
 
 describe('panel modal', () => {
+  it('puede no cerrarse al tocar el fondo, y Escape y la cruz siguen andando', () => {
+    HTMLDialogElement.prototype.showModal = vi.fn<() => void>();
+    HTMLDialogElement.prototype.close = vi.fn<() => void>();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const onClose = vi.fn<() => void>();
+    render(<Sheet title="Creando" onClose={onClose} keepOnBackdrop>Trabajo</Sheet>);
+    const dialog = screen.getByRole('dialog', { hidden: true });
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(onClose).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar', hidden: true }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('uno que solo se cierra con sus botones ignora Escape, y se vuelve a abrir si el navegador lo cierra igual', () => {
+    const showModal = vi.fn<(this: HTMLDialogElement) => void>(function show() {
+      this.open = true;
+    });
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = vi.fn<() => void>();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const onClose = vi.fn<() => void>();
+    render(<Sheet title="Creando" onClose={onClose} keepOnBackdrop keepOnEscape>Trabajo</Sheet>);
+    const dialog = screen.getByRole<HTMLDialogElement>('dialog');
+    const cancel = new Event('cancel', { cancelable: true });
+    fireEvent(dialog, cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    // Sin un toque reciente, Chrome no deja frenar el cierre.
+    dialog.open = false;
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+    expect(showModal).toHaveBeenCalledTimes(2);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('se cierra tocando el fondo, y no al soltar afuera algo que empezó adentro', () => {
     // jsdom no abre diálogos ni conoce las preferencias del sistema.
     HTMLDialogElement.prototype.showModal = vi.fn<() => void>();

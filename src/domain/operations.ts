@@ -1,6 +1,6 @@
 import { createId } from './id';
 import { clamp, LIMITS, MIN_CLIP_FRAMES, type Clip, type Project, type Source, type TimeRange } from './project';
-import { clipAt, clipFades, clipGap, clipLength, layoutProject, type LayoutItem } from './timeline';
+import { clipAt, clipFades, clipGap, clipLength, layoutClip, layoutProject, type LayoutItem } from './timeline';
 
 // Todas las operaciones devuelven el mismo proyecto si no cambiaron nada: así el
 // historial y el guardado saben que no hay nada que hacer.
@@ -249,11 +249,14 @@ export function trimClip(project: Project, id: string, edges: Partial<TimeRange>
 
 /** Los mismos clips, cada uno en su lugar de `starts`: si no lo está, cambia su distancia con el anterior. */
 function placeAt(project: Project, starts: readonly number[]): Project {
-  return starts.reduce((current, start, index) => {
-    const { items } = layoutProject(current);
-    const item = items[index]!;
-    return item.start === start ? current : withClips(current, current.clips.with(index, withDistance(item.clip, start - (items[index - 1]?.end ?? 0))));
-  }, project);
+  let previous: LayoutItem | undefined;
+  const clips = project.clips.map((clip, index) => {
+    let item = layoutClip(clip, previous);
+    if (item.start !== starts[index]) item = layoutClip(withDistance(clip, starts[index]! - (previous?.end ?? 0)), previous);
+    previous = item;
+    return item.clip;
+  });
+  return withClips(project, clips);
 }
 
 /** Frames de la canción que hacen falta para llenar `length` de salida, y cuántos entran sin pasarse. */

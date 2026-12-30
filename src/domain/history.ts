@@ -18,14 +18,6 @@ export function push(history: History, project: Project): History {
   return { past: [...history.past, history.present].slice(-HISTORY_LIMIT), present: project, future: [] };
 }
 
-/**
- * Cambia el paso actual sin sumar otro. Para arrastrar un control: `push` con el
- * primer valor y `replacePresent` con los demás, y todo se deshace de una vez.
- */
-export function replacePresent(history: History, project: Project): History {
-  return project === history.present ? history : { ...history, present: project };
-}
-
 export function undo(history: History): History {
   const previous = history.past.at(-1);
   if (!previous) return history;

@@ -7,21 +7,22 @@ import { isQuotaError, isStorageSupported } from '../storage/storage';
 import type { DecodedFile } from './decodeFile';
 import { fingerprintOf } from './fingerprint';
 import type { ImportRequest } from './import.worker';
-import { ImportError, isImportErrorCode } from './importError';
+import { ImportError, isImportErrorCode, isReadError } from './importError';
 
 const withoutExtension = (fileName: string): string => fileName.replace(/\.[^.]+$/, '').trim() || fileName;
 
 function toImportError(cause: unknown): ImportError {
-  // Un worker que se cae mientras decodifica: el archivo no se puede leer en este equipo.
-  if (cause instanceof JobError) return new ImportError(isImportErrorCode(cause.code) ? cause.code : 'corrupt', { cause });
-  return cause instanceof ImportError ? cause : new ImportError(isQuotaError(cause) ? 'quota' : 'storage-unavailable', { cause });
+  // Un worker que se cae pudo quedarse sin memoria, o no llegar a cargar: no es culpa del archivo.
+  if (cause instanceof JobError) return new ImportError(isImportErrorCode(cause.code) ? cause.code : 'unknown', { cause });
+  return cause instanceof ImportError ? cause : new ImportError(isQuotaError(cause) ? 'quota' : 'unknown', { cause });
 }
 
 async function importNow(file: File, options: JobControls): Promise<Source> {
   if (options.signal?.aborted) throw new ImportError('aborted');
   if (!(await isStorageSupported())) throw new ImportError('storage-unavailable');
   const fingerprint = await fingerprintOf(file, options.signal).catch((cause: unknown) => {
-    throw new ImportError(options.signal?.aborted ? 'aborted' : 'corrupt', { cause });
+    if (options.signal?.aborted) throw new ImportError('aborted', { cause });
+    throw new ImportError(isReadError(cause) ? 'unreadable' : 'unknown', { cause });
   });
   const known = await sourcesRepo.findByFingerprint(fingerprint).catch((cause: unknown) => {
     throw toImportError(cause);

@@ -6,7 +6,7 @@ import { framesToSeconds, LIMITS, type Project } from '@/domain/project';
 import type { LayoutItem } from '@/domain/timeline';
 import { MiniWaveform } from '@/features/waveform';
 import { Button, IconButton } from '@/ui/Button';
-import { AddSongIcon, TrashIcon, VolumeIcon } from '@/ui/icons';
+import { AddSongIcon, TrashIcon, UndoIcon, VolumeIcon } from '@/ui/icons';
 import { Sheet } from '@/ui/Sheet';
 import { SortableList } from '@/ui/SortableList';
 import { Stepper } from '@/ui/Stepper';
@@ -24,6 +24,10 @@ export function OrderSheet({ onAdd, onClose }: OrderSheetProps) {
   const sources = useEditor((state) => state.sources);
   const { items } = useLayout();
   const [openVolume, setOpenVolume] = useState<string | null>(null);
+  // Cómo quedó al eliminar: con cualquier otro cambio, deshacer ya no sería eso.
+  const [afterRemoval, setAfterRemoval] = useState<Project | null>(null);
+  const project = useProject();
+  const isJustRemoved = project === afterRemoval;
   const entries = items.map((item) => ({ id: item.clip.id, title: sources[item.clip.sourceId]?.name ?? '', item }));
 
   return (
@@ -31,13 +35,24 @@ export function OrderSheet({ onAdd, onClose }: OrderSheetProps) {
       title={es.order.title}
       onClose={onClose}
       footer={
-        <Button variant="secondary" icon={<AddSongIcon />} onClick={onAdd} className="flex-1">
-          {es.order.add}
-        </Button>
+        <>
+          {/* El aviso de siempre quedaría detrás del panel. */}
+          <p role="status" className={isJustRemoved ? 'min-w-0 flex-1 self-center text-sm' : 'absolute'}>
+            {isJustRemoved && es.editor.fragmentDeleted}
+          </p>
+          {isJustRemoved && (
+            <Button variant="secondary" icon={<UndoIcon />} onClick={() => controller.undo()}>
+              {es.editor.undo}
+            </Button>
+          )}
+          <Button variant="secondary" icon={<AddSongIcon />} onClick={onAdd} className="w-full">
+            {es.order.add}
+          </Button>
+        </>
       }
     >
       {entries.length === 0 && <p className="text-muted">{es.order.empty}</p>}
-      <SortableList entries={entries} onMove={(from, to) => controller.edit((project) => moveClip(project, project.clips[from]!.id, to))}>
+      <SortableList entries={entries} onMove={(from, to) => controller.edit((current) => moveClip(current, current.clips[from]!.id, to))}>
         {({ id, title, item }, handle) => (
           <>
             {/* Antes del primero no hay unión, pero puede haber silencio. */}
@@ -63,7 +78,10 @@ export function OrderSheet({ onAdd, onClose }: OrderSheetProps) {
               handle={handle}
               isVolumeOpen={openVolume === id}
               onToggleVolume={() => setOpenVolume(openVolume === id ? null : id)}
-              onRemove={() => controller.removeClip(id)}
+              onRemove={() => {
+                controller.removeClip(id);
+                setAfterRemoval(controller.project);
+              }}
             />
           </>
         )}
@@ -131,6 +149,7 @@ function OrderRow({ item, title, handle, isVolumeOpen, onToggleVolume, onRemove 
             format={formatDb}
             onChange={(gainDb) => controller.preview((current) => updateClip(current, clip.id, { gainDb }))}
             onCommit={() => controller.commit()}
+            onCancel={() => controller.cancelPreview()}
           />
         </div>
       )}

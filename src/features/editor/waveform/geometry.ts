@@ -141,7 +141,7 @@ export function blockControls(left: number, right: number, width: number): Block
   };
 }
 
-const TICK_SECONDS = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600] as const;
+const TICK_SECONDS = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600] as const;
 const MIN_LABEL_PX = 64;
 
 export interface Tick {
@@ -154,7 +154,7 @@ export function rulerTicks(view: View, { width, total }: Bounds): { ticks: Tick[
   const pxPerSecond = SAMPLE_RATE / view.framesPerPx;
   const step = TICK_SECONDS.find((seconds) => seconds * pxPerSecond >= MIN_LABEL_PX) ?? TICK_SECONDS.at(-1)!;
   // Cinco partes, salvo donde darían fracciones raras: 15 s se parte en tres.
-  const parts = step === 15 || step === 30 ? 3 : step === 2 || step === 60 || step === 120 ? 4 : 5;
+  const parts = [15, 30, 1800].includes(step) ? 3 : [2, 60, 120, 1200, 3600].includes(step) ? 4 : 5;
   const minor = (step * SAMPLE_RATE) / parts;
   const first = Math.max(0, Math.ceil(view.start / minor));
   const last = Math.floor(Math.min(total, visibleRange(view, width).end) / minor);

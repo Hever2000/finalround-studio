@@ -13,9 +13,9 @@ export function TrimPanel({ clip }: ClipPanelProps) {
   const controller = useController();
   const { clips } = useProject();
   const source = useEditor((state) => state.sources[clip.sourceId]);
-  if (!source) return null;
 
   const trim = (edge: keyof TimeRange, value: number) => {
+    if (!source) return;
     controller.edit((project) => trimEdge(project, clip.id, edge, value, source.frames));
     const reached = controller.project.clips.find(({ id }) => id === clip.id)?.[edge];
     if (reached === undefined || reached === value) return;
@@ -27,10 +27,14 @@ export function TrimPanel({ clip }: ClipPanelProps) {
 
   return (
     <>
-      <TimeField label={es.panel.trimStart} frames={clip.start} steps={STEPS} onChange={(start) => trim('start', start)} />
-      <TimeField label={es.panel.trimEnd} frames={clip.end} steps={STEPS} onChange={(end) => trim('end', end)} />
+      {source && (
+        <>
+          <TimeField label={es.panel.trimStart} frames={clip.start} steps={STEPS} onChange={(start) => trim('start', start)} />
+          <TimeField label={es.panel.trimEnd} frames={clip.end} steps={STEPS} onChange={(end) => trim('end', end)} />
+        </>
+      )}
       <TimeField label={es.panel.silenceBefore} frames={clipGap(clip)} steps={STEPS} onChange={(gap) => controller.edit((project) => setGap(project, clip.id, gap))} />
-      <p className="text-sm text-muted">{es.panel.trimHint}</p>
+      <p className="text-sm text-muted">{source ? es.panel.trimHint : es.panel.trimMissing}</p>
     </>
   );
 }

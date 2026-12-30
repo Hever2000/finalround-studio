@@ -54,9 +54,9 @@ async function openFile(file: Blob): Promise<OpenedFile> {
     format: 'mp3',
     originalSampleRate: info.sampleRate,
     originalChannels: info.channels,
-    minimumBytes: ((file.size - info.start) / MAX_MP3_BYTES_PER_SECOND) * SAMPLE_RATE * BYTES_PER_FRAME,
+    minimumBytes: ((info.end - info.start) / MAX_MP3_BYTES_PER_SECOND) * SAMPLE_RATE * BYTES_PER_FRAME,
     blocks: (async function* () {
-      for await (const { sampleRate, bytesRead, ...audio } of decodeMp3(file, info)) yield { audio, sampleRate, progress: bytesRead / file.size };
+      for await (const { sampleRate, bytesRead, ...audio } of decodeMp3(file, info)) yield { audio, sampleRate, progress: bytesRead / info.end };
     })(),
   };
 }
@@ -78,6 +78,7 @@ export async function decodeFile(file: Blob, { write, onSize, onProgress, signal
   const analyzer = new Analyzer();
   let frames = 0;
   let resampler: Resampler | null = null;
+  let rate = SAMPLE_RATE;
   const emit = (audio: StereoBlock) => {
     if (audio.left.length === 0) return;
     const samples = interleave(audio);
@@ -88,12 +89,12 @@ export async function decodeFile(file: Blob, { write, onSize, onProgress, signal
 
   for await (const { audio, sampleRate, progress } of blocks) {
     if (signal?.aborted) throw new ImportError('aborted');
-    if (sampleRate === SAMPLE_RATE) {
-      emit(audio);
-    } else {
-      resampler ??= new Resampler(sampleRate);
-      emit(resampler.process(audio));
+    if (sampleRate !== rate) {
+      if (resampler) emit(resampler.finish());
+      resampler = sampleRate === SAMPLE_RATE ? null : new Resampler(sampleRate);
+      rate = sampleRate;
     }
+    emit(resampler ? resampler.process(audio) : audio);
     onProgress?.(Math.min(1, progress));
   }
   if (resampler) emit(resampler.finish());

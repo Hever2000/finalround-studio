@@ -1,4 +1,4 @@
-const CODES = ['empty', 'missing-source', 'quota', 'storage-unavailable', 'aborted', 'failed'] as const;
+const CODES = ['empty', 'too-long', 'missing-source', 'quota', 'storage-unavailable', 'aborted', 'failed'] as const;
 
 export type ExportErrorCode = (typeof CODES)[number];
 

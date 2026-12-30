@@ -39,11 +39,14 @@ Los workers y el worklet son envoltorios finos. La lógica está en módulos com
 ### Importación
 
 - El formato se reconoce por el contenido, no por la extensión.
-- MP3: capa III, con o sin etiquetas. WAV: enteros de 8, 16, 24 y 32 bits, y flotantes de 32 y 64. Tolera bloques desconocidos y tamaños mal declarados.
+- MP3: capa III. Las etiquetas del principio y del final (ID3, APE, Lyrics3) se saltean: el decodificador tomaría una imagen por audio. El primer cuadro se busca en el primer MB.
+- Si un MP3 cambia de frecuencia en el medio, como varios archivos pegados, cada parte se convierte con la suya. Un cambio de menos de 10 cuadros es un cuadro dañado y no cuenta.
+- WAV: enteros de 8, 16, 24 y 32 bits, y flotantes de 32 y 64. Tolera bloques desconocidos y tamaños mal declarados. También RF64 y BW64, los de más de 4 GB.
 - El cambio de frecuencia usa un filtro propio (sinc con ventana de Kaiser). Hasta 20 kHz varía menos de 0,05 dB, y lo que no entra queda por debajo de -80 dB.
 - La ponderación K de BS.1770 está recalculada para 44,1 kHz: la norma solo la da para 48.
 - Antes de decodificar se calcula la huella del archivo: si ya está guardado, se usa esa canción ([biblioteca](arquitectura.md#biblioteca-de-canciones)).
 - Se importa una canción por vez, en un worker que se cierra al terminar.
+- «El archivo está dañado» sale solo si lo rechaza el decodificador. Un archivo que el sistema no entrega, un worker que se cae o el almacenamiento que falla tienen su propio aviso.
 
 ### Render
 
@@ -67,11 +70,15 @@ El worker calcula hasta 1,75 s por adelantado y manda los bloques directo al hil
 - En un cambio en vivo sigue sonando lo anterior hasta que llega lo nuevo, que entra en el mismo frame.
 - El hilo de audio informa en qué instante de su reloj suena cada posición. La página resta la latencia de salida, así que el cursor sigue lo que se escucha.
 - Si faltan datos hay silencio, y después sigue desde el mismo punto.
+- Un bucle que entra en un solo bloque se calcula una vez y se repite: rehacer cada vuelta de 10 ms tardaría casi lo mismo que dura.
+- Con todo cargado, si a los 4 s no sonó nada y el reloj de audio no avanzó, se cierra la salida y se avisa. El siguiente play crea otra. En iOS el contexto puede quedar interrumpido, o decir que anda con el reloj quieto.
 - En iOS, al pasar a segundo plano se pausa y se cierra el contexto, que si no puede volver mudo. El siguiente play crea otro.
 
 ### Exportación
 
-- WAV de 16 bits (con dither triangular) o 24. MP3 de 128, 192 o 320 kbps constantes.
+- WAV de 16 bits o 24. El de 16 lleva dither triangular solo donde el audio cambió: una canción sin cambios, que no pasa el techo del limitador, sale idéntica muestra por muestra.
+- Un WAV de más de 4 GB no entra en el formato: se avisa antes de empezar. Son más de 6 horas en 16 bits y más de 4 en 24.
+- MP3 de 128, 192 o 320 kbps constantes.
 - Se escribe por partes en OPFS (`exports/`). El `File` que se entrega lee de ahí, y vale **hasta la exportación siguiente de esa pestaña**, o hasta cerrarla.
 - El MP3 lleva una etiqueta Info/LAME propia, con el silencio que agrega el formato. Los reproductores que la leen dan la duración exacta.
 - LAME baja el volumen un 5 % a 128 kbps y un 3 % a 192. Se compensa antes de codificar.
@@ -104,6 +111,13 @@ Memoria, medida en Node e incluida la basura sin recolectar:
 Cada voz retiene unos 330 KB de PCM, más 1,2 MB si cambia la velocidad o el tono. Suenan dos voces a la vez como máximo. El adelanto de reproducción ocupa unos 620 KB.
 
 En disco, una canción ocupa 10 MB por minuto.
+
+Después de medir en Chrome se aceleraron dos cálculos. En Node, en la misma PC, con 4 minutos de audio:
+
+| Cálculo | Antes | Ahora |
+| --- | --- | --- |
+| Picos y volumen al importar | 1,9 s | 0,2 s |
+| Volumen parejo de 3 canciones, en cada cambio | 2,9 ms | 0,06 ms, o 0,01 si se usan las mismas partes |
 
 ## Límites conocidos
 

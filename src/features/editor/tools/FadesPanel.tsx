@@ -1,11 +1,11 @@
 import { es } from '@/core/i18n';
 import { updateClip, updateMaster } from '@/domain/operations';
 import { framesToSeconds, secondsToFrames } from '@/domain/project';
-import { clipFades, clipLength } from '@/domain/timeline';
+import { clipFades, clipLength, effectiveFades } from '@/domain/timeline';
 import { Chips } from '@/ui/Chips';
 import { Stepper } from '@/ui/Stepper';
 import { formatSeconds } from '../format';
-import { useController, useProject } from '../model/context';
+import { useController, useLayout, useProject } from '../model/context';
 import type { ClipPanelProps } from './panelProps';
 
 const MAX_SECONDS = 15;
@@ -18,6 +18,8 @@ interface Fades {
 
 interface FadeControlsProps {
   fades: Fades;
+  /** Lo que de verdad suena: si los dos no entran, se achican. */
+  actual: Fades;
   /** Los que son un pedazo de uno más largo: duran lo que ocupan en el fragmento. */
   parts?: { fadeIn: boolean; fadeOut: boolean };
   onChange: (patch: Partial<Fades>) => void;
@@ -33,33 +35,44 @@ export function FadesPanel({ clip }: ClipPanelProps) {
   };
   const shown = (requested: number, offset: number | undefined, fade: number, outside: number) => (offset === undefined ? requested : Math.min(length, fade - outside));
   const fades = { fadeIn: shown(clip.fadeIn, clip.fadeInOffset, fadeIn, fadeInOffset), fadeOut: shown(clip.fadeOut, clip.fadeOutOffset, fadeOut, fadeOutOffset) };
-  return <FadeControls fades={fades} parts={parts} onChange={(patch) => controller.preview((project) => updateClip(project, clip.id, patch))} />;
+  const actual = { fadeIn: clip.fadeInOffset === undefined ? fadeIn : fades.fadeIn, fadeOut: clip.fadeOutOffset === undefined ? fadeOut : fades.fadeOut };
+  return <FadeControls fades={fades} actual={actual} parts={parts} onChange={(patch) => controller.preview((project) => updateClip(project, clip.id, patch))} />;
 }
 
 export function MasterFadesPanel() {
   const controller = useController();
   const project = useProject();
-  return <FadeControls fades={project} onChange={(patch) => controller.preview((current) => updateMaster(current, patch))} />;
+  const { total } = useLayout();
+  return <FadeControls fades={project} actual={effectiveFades(project, total)} onChange={(patch) => controller.preview((current) => updateMaster(current, patch))} />;
 }
 
-function FadeControls({ fades, parts = { fadeIn: false, fadeOut: false }, onChange }: FadeControlsProps) {
+function FadeControls({ fades, actual, parts = { fadeIn: false, fadeOut: false }, onChange }: FadeControlsProps) {
   return (
     <>
-      <FadeControl label={es.panel.fadeIn} frames={fades.fadeIn} isPart={parts.fadeIn} onChange={(fadeIn) => onChange({ fadeIn })} />
-      <FadeControl label={es.panel.fadeOut} frames={fades.fadeOut} isPart={parts.fadeOut} onChange={(fadeOut) => onChange({ fadeOut })} />
+      <FadeControl label={es.panel.fadeIn} frames={fades.fadeIn} actual={actual.fadeIn} isPart={parts.fadeIn} onChange={(fadeIn) => onChange({ fadeIn })} />
+      <FadeControl label={es.panel.fadeOut} frames={fades.fadeOut} actual={actual.fadeOut} isPart={parts.fadeOut} onChange={(fadeOut) => onChange({ fadeOut })} />
       <p className="text-sm text-muted">{parts.fadeIn || parts.fadeOut ? es.panel.fadePartHint : es.panel.fadesHint}</p>
     </>
   );
 }
 
-function FadeControl({ label, frames, isPart, onChange }: { label: string; frames: number; isPart: boolean; onChange: (frames: number) => void }) {
+interface FadeControlProps {
+  label: string;
+  frames: number;
+  actual: number;
+  isPart: boolean;
+  onChange: (frames: number) => void;
+}
+
+function FadeControl({ label, frames, actual, isPart, onChange }: FadeControlProps) {
   const controller = useController();
   const seconds = framesToSeconds(frames);
+  const actualSeconds = framesToSeconds(actual);
   const preview = (value: number) => onChange(secondsToFrames(value));
   const format = (value: number) => (isPart ? es.panel.fadePart : value === 0 ? es.panel.none : formatSeconds(value));
   return (
     <div>
-      <Stepper label={label} value={seconds} min={0} max={MAX_SECONDS} step={0.5} resetTo={0} format={format} onChange={preview} onCommit={() => controller.commit()} />
+      <Stepper label={label} value={seconds} min={0} max={MAX_SECONDS} step={0.5} resetTo={0} format={format} onChange={preview} onCommit={() => controller.commit()} onCancel={() => controller.cancelPreview()} />
       <Chips
         label={es.panel.presets(label)}
         options={PRESETS}
@@ -69,6 +82,7 @@ function FadeControl({ label, frames, isPart, onChange }: { label: string; frame
           controller.commit();
         }}
       />
+      {seconds - actualSeconds > 0.05 && <p className="mt-1 text-sm text-muted">{es.panel.fadeClamped(formatSeconds(actualSeconds))}</p>}
     </div>
   );
 }

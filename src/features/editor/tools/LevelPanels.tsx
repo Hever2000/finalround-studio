@@ -21,6 +21,7 @@ export function VolumePanel({ clip }: ClipPanelProps) {
         format={formatDb}
         onChange={(gainDb) => controller.preview((project) => updateClip(project, clip.id, { gainDb }))}
         onCommit={() => controller.commit()}
+        onCancel={() => controller.cancelPreview()}
       />
       <Hint>{es.panel.volumeHint}</Hint>
     </>
@@ -40,6 +41,7 @@ export function PitchPanel({ clip }: ClipPanelProps) {
         format={formatSemitones}
         onChange={(semitones) => controller.preview((project) => updateClip(project, clip.id, { semitones }))}
         onCommit={() => controller.commit()}
+        onCancel={() => controller.cancelPreview()}
       />
       <Hint>{es.panel.pitchHint}</Hint>
     </>

@@ -4,19 +4,30 @@ import { StretchPool } from '@/core/audio/stretch';
 import { BlockProducer } from '@/core/playback/blockProducer';
 import type { Anchor, AudioBlock, FromWorklet, PlaybackContent, ProducerCommand, ToWorklet } from '@/core/playback/messages';
 import { PlaybackQueue, SWITCH_FADE } from '@/core/playback/playbackQueue';
+import { createWavEncoder } from '@/core/export/wavEncoder';
+import { writeExport } from '@/core/export/writeExport';
+import { Analyzer } from '@/core/import/analyzer';
 import { PositionTracker } from '@/core/playback/positionTracker';
 import { ProjectRenderer } from '@/core/render';
+import { normalizationGainDb } from '@/domain/loudness';
 import { updateMaster } from '@/domain/operations';
 import type { Project } from '@/domain/project';
-import { maxDifference, noise, peakOf, renderProject, stretchModule, toPcm } from '../helpers/audioSignals';
+import { layoutProject } from '@/domain/timeline';
+import { maxDifference, noise, peakOf, rendererOf, renderProject, sine, stretchModule, toPcm } from '../helpers/audioSignals';
+import { sourceOf } from '../helpers/editor';
 import { memoryPcmReader } from '../helpers/memoryPcm';
 import { clipOf, projectOf } from '../helpers/projects';
 
 const QUANTUM = 128;
 const FRAMES = 200_000;
-const songs: Record<string, Int16Array> = { song: toPcm(noise(FRAMES, 0.4)) };
+const songs: Record<string, Int16Array> = {
+  song: toPcm(noise(FRAMES, 0.4)),
+  loud: toPcm(noise(FRAMES, 0.9, 2).map((v, i) => v * Math.sin(i / 9000)), sine(FRAMES, 330, 0.8)),
+  quiet: toPcm(sine(FRAMES, 220, 0.05), noise(FRAMES, 0.03, 3)),
+};
 const project = projectOf(clipOf('a', FRAMES, { sourceId: 'song' }));
-const contentOf = (content: Project): PlaybackContent => ({ project: content, sources: [{ id: 'song', frames: FRAMES } as PlaybackContent['sources'][number]], normalizationDb: {} });
+const sources = Object.keys(songs).map((id) => sourceOf(id, FRAMES));
+const contentOf = (content: Project, normalizationDb: Record<string, number> = {}): PlaybackContent => ({ project: content, sources, normalizationDb });
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 1));
 
@@ -26,6 +37,7 @@ function createRig() {
   const ended: number[] = [];
   const errors: unknown[] = [];
   const heard: number[] = [];
+  const heardRight: number[] = [];
   const sent: AudioBlock[] = [];
   let contextFrame = 0;
   let isStalled = false;
@@ -47,7 +59,7 @@ function createRig() {
   });
   producer.connect();
   return {
-    anchors, ended, errors, heard, sent, producer,
+    anchors, ended, errors, heard, heardRight, sent, producer,
     settle,
     command: (command: ProducerCommand) => producer.command(command),
     run(isRunning: boolean) {
@@ -65,6 +77,7 @@ function createRig() {
         queue.process(left, right, contextFrame);
         contextFrame += QUANTUM;
         heard.push(...left);
+        heardRight.push(...right);
         if (i % breatheEvery === 0) await settle();
       }
     },
@@ -86,6 +99,57 @@ describe('reproducción', () => {
     expect(rig.ended).toEqual([1]);
     expect(rig.anchors).toEqual([{ epoch: 1, contextFrame: 0, frame: 0, isRunning: true }]);
     expect(rig.errors).toEqual([]);
+  });
+
+  it('con todas las herramientas a la vez, el archivo exportado es lo que se escuchó', async () => {
+    const mixed: Project = {
+      ...projectOf(
+        // Un fade cortado al medio.
+        clipOf('a', FRAMES, { sourceId: 'loud', start: 10_000, end: 40_000, fadeIn: 40_000, gainDb: -3 }),
+        clipOf('b', FRAMES, { sourceId: 'loud', start: 40_000, end: 90_000, fadeIn: 40_000, fadeInOffset: 30_000, gainDb: -3 }),
+        clipOf('c', FRAMES, { sourceId: 'quiet', start: 5000, end: 70_000, crossfade: 20_000, speed: 1.25 }),
+        clipOf('d', FRAMES, { sourceId: 'song', start: 30_000, end: 45_000, repeat: 3, gap: 12_345 }),
+        clipOf('e', FRAMES, { sourceId: 'quiet', start: 100_000, end: 150_000, crossfade: 8000, semitones: -3, speed: 0.8, fadeOut: 15_000 }),
+        clipOf('f', FRAMES, { sourceId: 'loud', start: 120_000, gainDb: 6 }),
+      ),
+      normalize: true,
+      gainDb: 2,
+      fadeIn: 9000,
+      fadeOut: 30_000,
+    };
+    const analyses = Object.fromEntries(
+      Object.entries(songs).map(([sourceId, pcm]) => {
+        const analyzer = new Analyzer();
+        analyzer.add(pcm);
+        return [sourceId, { sourceId, ...analyzer.finish() }];
+      }),
+    );
+    const normalizationDb = normalizationGainDb(mixed, analyses);
+    expect(new Set(Object.values(normalizationDb)).size).toBe(3);
+    const { total } = layoutProject(mixed);
+
+    const rig = createRig();
+    rig.command({ type: 'start', epoch: 1, frame: 0, loop: null, content: contentOf(mixed, normalizationDb) });
+    await rig.settle();
+    rig.run(true);
+    await rig.play(total + 1000);
+    expect(rig.errors).toEqual([]);
+    expect(rig.ended).toEqual([1]);
+    expect(rig.anchors).toHaveLength(1);
+
+    const file = new Uint8Array(44 + total * 6);
+    await writeExport({ renderer: rendererOf(mixed, songs, normalizationDb), encoder: createWavEncoder(24), write: (bytes, at) => file.set(bytes, at) });
+    const view = new DataView(file.buffer);
+    const differences: number[] = [];
+    for (const [channel, heard] of [rig.heard, rig.heardRight].entries()) {
+      expect(peakOf(Float32Array.from(heard))).toBeGreaterThan(0.5);
+      for (let frame = 0; frame < total; frame += 1) {
+        const at = 44 + frame * 6 + channel * 3;
+        const stored = view.getUint16(at, true) + view.getInt8(at + 2) * 2 ** 16;
+        if (stored !== Math.round(heard[frame]! * 2 ** 23)) differences.push(frame);
+      }
+    }
+    expect(differences.slice(0, 5)).toEqual([]);
   });
 
   it('sigue de largo por los silencios, y un bucle que empieza en uno lo repite entero', async () => {
@@ -158,6 +222,27 @@ describe('reproducción', () => {
     expect(rig.anchors).toHaveLength(1);
   });
 
+  it('un cambio justo después de un salto no lo deshace', async () => {
+    const rig = createRig();
+    rig.command({ type: 'start', epoch: 1, frame: 0, loop: null, content: contentOf(project) });
+    rig.run(true);
+    await rig.settle();
+    await rig.play(20_000);
+    // El audio del salto ya llegó, pero el hilo de audio todavía no lo tomó.
+    rig.command({ type: 'start', epoch: 2, frame: 120_000, loop: null });
+    await rig.settle();
+    const quieter = updateMaster(project, { gainDb: -6 });
+    rig.command({ type: 'update', epoch: 3, loop: null, content: contentOf(quieter) });
+    await rig.settle();
+    const from = rig.heard.length;
+    await rig.play(20_000);
+    const changed = (await renderProject(quieter, songs)).left;
+    const heard = Float32Array.from(rig.heard.slice(from));
+    // Suena desde el salto, con el cambio, y sin correrse.
+    expect(maxDifference(heard, changed.slice(120_000), 10_000)).toBe(0);
+    expect(rig.anchors.at(-1)!.frame).toBe(120_000);
+  });
+
   it('muchos cambios seguidos no cortan el sonido', async () => {
     const rig = createRig();
     rig.command({ type: 'start', epoch: 1, frame: 0, loop: null, content: contentOf(project) });
@@ -189,6 +274,24 @@ describe('reproducción', () => {
     expect(Math.max(...jumps)).toBeLessThan(220);
     expect(rig.ended).toEqual([]);
     expect(rig.anchors.map(({ frame }) => frame).slice(1).every((frame) => frame >= 50_000 && frame < 50_000 + QUANTUM)).toBe(true);
+  });
+
+  it('un bloque de 10 ms al doble de velocidad también se repite', async () => {
+    const rig = createRig();
+    const short = projectOf(clipOf('a', FRAMES, { sourceId: 'song', start: 50_000, end: 50_441, speed: 2 }), clipOf('b', FRAMES, { sourceId: 'song' }));
+    const loop = { start: 0, end: layoutProject(short).items[0]!.end };
+    expect(loop.end).toBeLessThan(441);
+    rig.command({ type: 'start', epoch: 1, frame: 0, loop, content: contentOf(short) });
+    rig.run(true);
+    await rig.settle();
+    await rig.play(20_000);
+    expect(rig.sent.length).toBeGreaterThan(20);
+    expect(rig.sent.every(({ frame, left }) => frame === 0 && left.length === loop.end)).toBe(true);
+    // Desde la segunda, todas las vueltas son iguales, con la unión incluida.
+    const turn = (index: number) => Float32Array.from(rig.heard.slice(index * loop.end, (index + 1) * loop.end));
+    expect(peakOf(turn(1))).toBeGreaterThan(0.01);
+    for (const index of [2, 3, 40]) expect(maxDifference(turn(index), turn(1))).toBe(0);
+    expect(rig.ended).toEqual([]);
   });
 
   it('sin datos hace silencio y después sigue desde donde estaba', async () => {

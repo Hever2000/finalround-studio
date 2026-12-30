@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { JobControls } from '@/core/audio/workerJob';
+import { JobError, type JobControls } from '@/core/audio/workerJob';
 import { db, lockProject, projectsRepo, sourcesRepo } from '@/core/db';
 import { importAudioFile } from '@/core/import';
 import { fingerprintOf } from '@/core/import/fingerprint';
@@ -14,12 +14,15 @@ import { noise } from '../helpers/audioSignals';
 import { clipOf, projectOf } from '../helpers/projects';
 
 const decodes = vi.fn<(sourceId: string) => void>();
+/** Con un valor, el worker falla así. */
+let crash: Error | null = null;
 
 // El worker de verdad necesita un navegador: se corre lo mismo en este hilo.
 vi.mock('@/core/audio/workerJob', async (original) => ({
   ...(await original<typeof import('@/core/audio/workerJob')>()),
   runJob: (_: Worker, { file, sourceId }: ImportRequest, options: JobControls) => {
     decodes(sourceId);
+    if (crash) return Promise.reject(crash);
     return importToStorage(file, sourceId, options);
   },
 }));
@@ -36,6 +39,7 @@ beforeEach(async () => {
   stubLocalStorage();
   vi.stubGlobal('Worker', vi.fn());
   decodes.mockClear();
+  crash = null;
 });
 
 describe('huella de un archivo', () => {
@@ -97,6 +101,26 @@ describe('volver a importar', () => {
   it('uno que no se puede leer no deja nada guardado', async () => {
     await expect(importAudioFile(new File(['no es audio'], 'x.mp3'))).rejects.toMatchObject({ code: 'unsupported' });
     expect(await sourcesRepo.list()).toEqual([]);
+    expect(files.size).toBe(0);
+  });
+});
+
+describe('la causa de una importación que falla', () => {
+  it.each(['NotReadableError', 'NotFoundError'])('un archivo que el sistema no entrega (%s) no está dañado', async (name) => {
+    const file = fileOf('Tango.wav');
+    file.slice = () => Object.assign(new Blob(), { arrayBuffer: () => Promise.reject(new DOMException('', name)) });
+    await expect(importAudioFile(file)).rejects.toMatchObject({ code: 'unreadable' });
+  });
+
+  it.each(['', 'Out of memory'])('un worker que no carga o se cae (%s) no culpa al archivo', async (detail) => {
+    crash = new JobError('crashed', detail);
+    await expect(importAudioFile(fileOf('Tango.wav'))).rejects.toMatchObject({ code: 'unknown' });
+    expect(files.size).toBe(0);
+  });
+
+  it('la base de datos que falla tampoco es un archivo dañado, y no queda nada escrito', async () => {
+    vi.spyOn(sourcesRepo, 'add').mockRejectedValue(new DOMException('', 'InvalidStateError'));
+    await expect(importAudioFile(fileOf('Tango.wav'))).rejects.toMatchObject({ code: 'unknown' });
     expect(files.size).toBe(0);
   });
 });

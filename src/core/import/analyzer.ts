@@ -39,18 +39,32 @@ function kWeighting(): [Coefficients, Coefficients] {
   ];
 }
 
-const STAGES = kWeighting();
+const [FIRST, SECOND] = kWeighting();
 
-/** Los dos filtros en serie, para un canal. */
-function createKFilter(): (sample: number) => number {
-  const [first, second] = STAGES;
-  let [x1, x2, y1, y2, z1, z2] = [0, 0, 0, 0, 0, 0];
-  return (x) => {
-    const y = first.b0 * x + first.b1 * x1 + first.b2 * x2 - first.a1 * y1 - first.a2 * y2;
-    const z = second.b0 * y + second.b1 * y1 + second.b2 * y2 - second.a1 * z1 - second.a2 * z2;
-    [x2, x1, y2, y1, z2, z1] = [x1, x, y1, y, z1, z];
+/**
+ * Los dos filtros en serie, para un canal. Pasa por acá cada muestra de la canción:
+ * sin crear objetos. El orden de las cuentas no se puede cambiar, porque una canción
+ * ya guardada se reconoce por estos valores, bit por bit.
+ */
+class KFilter {
+  #x1 = 0;
+  #x2 = 0;
+  #y1 = 0;
+  #y2 = 0;
+  #z1 = 0;
+  #z2 = 0;
+
+  next(x: number): number {
+    const y = FIRST.b0 * x + FIRST.b1 * this.#x1 + FIRST.b2 * this.#x2 - FIRST.a1 * this.#y1 - FIRST.a2 * this.#y2;
+    const z = SECOND.b0 * y + SECOND.b1 * this.#y1 + SECOND.b2 * this.#y2 - SECOND.a1 * this.#z1 - SECOND.a2 * this.#z2;
+    this.#x2 = this.#x1;
+    this.#x1 = x;
+    this.#y2 = this.#y1;
+    this.#y1 = y;
+    this.#z2 = this.#z1;
+    this.#z1 = z;
     return z;
-  };
+  }
 }
 
 const toPeak = (sample: number): number => Math.round((sample * 127) / PCM_SCALE);
@@ -59,9 +73,12 @@ const toPeak = (sample: number): number => Math.round((sample * 127) / PCM_SCALE
 export class Analyzer {
   readonly #peaks: number[] = [];
   readonly #loudness: number[] = [];
-  readonly #filters = [createKFilter(), createKFilter()] as const;
-  #min = [0, 0];
-  #max = [0, 0];
+  readonly #left = new KFilter();
+  readonly #right = new KFilter();
+  #minLeft = 0;
+  #maxLeft = 0;
+  #minRight = 0;
+  #maxRight = 0;
   #peakFrames = 0;
   #energy = 0;
   #loudnessFrames = 0;
@@ -69,18 +86,17 @@ export class Analyzer {
 
   /** Int16 estéreo intercalado. */
   add(samples: Int16Array): void {
-    const [filterLeft, filterRight] = this.#filters;
     for (let i = 0; i < samples.length; i += PCM_CHANNELS) {
       const left = samples[i]!;
       const right = samples[i + 1]!;
-      if (left < this.#min[0]!) this.#min[0] = left;
-      if (left > this.#max[0]!) this.#max[0] = left;
-      if (right < this.#min[1]!) this.#min[1] = right;
-      if (right > this.#max[1]!) this.#max[1] = right;
+      if (left < this.#minLeft) this.#minLeft = left;
+      if (left > this.#maxLeft) this.#maxLeft = left;
+      if (right < this.#minRight) this.#minRight = right;
+      if (right > this.#maxRight) this.#maxRight = right;
       this.#peakFrames += 1;
       if (this.#peakFrames === PEAK_FRAMES) this.#closePeak();
 
-      this.#energy += filterLeft(left / PCM_SCALE) ** 2 + filterRight(right / PCM_SCALE) ** 2;
+      this.#energy += this.#left.next(left / PCM_SCALE) ** 2 + this.#right.next(right / PCM_SCALE) ** 2;
       this.#loudnessFrames += 1;
       if (this.#loudnessFrames === LOUDNESS_BLOCK_FRAMES) {
         this.#loudness.push(this.#energy / LOUDNESS_BLOCK_FRAMES);
@@ -102,12 +118,15 @@ export class Analyzer {
   }
 
   #closePeak(): void {
-    const [left, right] = [0, 1].map((channel) => Math.max(-this.#min[channel]!, this.#max[channel]!)) as [number, number];
-    const strongest = right > left ? 1 : 0;
-    this.#peaks.push(toPeak(this.#min[strongest]!), toPeak(this.#max[strongest]!));
+    const left = Math.max(-this.#minLeft, this.#maxLeft);
+    const right = Math.max(-this.#minRight, this.#maxRight);
+    if (right > left) this.#peaks.push(toPeak(this.#minRight), toPeak(this.#maxRight));
+    else this.#peaks.push(toPeak(this.#minLeft), toPeak(this.#maxLeft));
     this.#peak = Math.max(this.#peak, left, right);
-    this.#min = [0, 0];
-    this.#max = [0, 0];
+    this.#minLeft = 0;
+    this.#maxLeft = 0;
+    this.#minRight = 0;
+    this.#maxRight = 0;
     this.#peakFrames = 0;
   }
 }

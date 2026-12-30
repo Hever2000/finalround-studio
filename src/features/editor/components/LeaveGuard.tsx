@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useBlocker } from 'react-router';
 import { es } from '@/core/i18n';
+import { jobsStore } from '@/core/jobs';
 import { ConfirmSheet } from '@/ui/Sheet';
 import { useSession } from '../model/context';
 import type { EditorSession } from '../model/context';
@@ -8,7 +9,11 @@ import type { EditorSession } from '../model/context';
 /** Qué se perdería al salir ahora. Vacío si no se pierde nada. */
 export function leaveRisks({ controller, imports }: EditorSession): string[] {
   const { save } = controller.store.getState();
-  return [...(save === 'failed' || save === 'full' ? [es.editor.leaveUnsaved] : []), ...(imports.isBusy ? [es.editor.leaveImporting] : [])];
+  return [
+    ...(save === 'failed' || save === 'full' ? [es.editor.leaveUnsaved] : []),
+    ...(imports.isBusy ? [es.editor.leaveImporting] : []),
+    ...(jobsStore.getState().export > 0 ? [es.editor.leaveExporting] : []),
+  ];
 }
 
 /** Pregunta antes de salir si algo se pierde, también con el botón Atrás del navegador. */

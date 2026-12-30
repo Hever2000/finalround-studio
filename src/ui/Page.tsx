@@ -44,13 +44,11 @@ interface EmptyStateProps {
   title: string;
   body: string;
   action?: ReactNode;
-  art?: ReactNode;
 }
 
-export function EmptyState({ title, body, action, art }: EmptyStateProps) {
+export function EmptyState({ title, body, action }: EmptyStateProps) {
   return (
     <section className="max-w-md py-8">
-      {art && <div className="mb-5 text-muted">{art}</div>}
       <h2 className="font-display text-2xl leading-tight font-bold text-balance">{title}</h2>
       <p className="mt-2 text-muted">{body}</p>
       {action && <div className="mt-5">{action}</div>}

@@ -13,6 +13,8 @@ export function FilePlayer({ url, frames }: { url: string; frames: number }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const duration = framesToSeconds(frames);
+  /** Dónde estaba al apoyar el dedo, y si llegó a moverlo. */
+  const gesture = useRef({ from: 0, hasMoved: false });
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -25,6 +27,11 @@ export function FilePlayer({ url, frames }: { url: string; frames: number }) {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [isPlaying]);
+
+  const seek = (value: number) => {
+    if (audio.current) audio.current.currentTime = value;
+    setSeconds(value);
+  };
 
   const toggle = () => {
     const element = audio.current;
@@ -57,11 +64,17 @@ export function FilePlayer({ url, frames }: { url: string; frames: number }) {
           max={duration}
           step={0.1}
           valueText={es.editor.playheadValue(clock(seconds), clock(duration))}
-          onChange={(value) => {
-            if (audio.current) audio.current.currentTime = value;
-            setSeconds(value);
+          onStart={() => {
+            gesture.current = { from: audio.current?.currentTime ?? 0, hasMoved: false };
           }}
-          className="h-8"
+          onChange={(value) => {
+            gesture.current.hasMoved = true;
+            seek(value);
+          }}
+          onCancel={() => {
+            if (gesture.current.hasMoved) seek(gesture.current.from);
+          }}
+          className="h-11"
         />
         <p className="tabular flex justify-between text-xs text-muted">
           <span>{clock(seconds)}</span>

@@ -15,11 +15,11 @@ export function formatTimePrecise(frames: number): string {
 }
 
 /**
- * Lee "m:ss" o "m:ss.d", o solo segundos, y devuelve frames. Acepta coma: es lo que
- * ofrece el teclado numérico en español. `null` si no se entiende.
+ * Lee "m:ss" o "m:ss.d", o solo segundos, y devuelve frames. Acepta coma, y lo que se
+ * escribe apurado: "1:5" son 65 segundos y ",5", medio. `null` si no se entiende.
  */
 export function parseTime(text: string): number | null {
-  const match = /^(?:(\d+):(?=[0-5]\d(?:\D|$)))?(\d+(?:[.,]\d+)?)$/.exec(text.trim());
+  const match = /^(?:(\d+):(?=[0-5]?\d(?:\D|$)))?(\d+(?:[.,]\d+)?|[.,]\d+)$/.exec(text.trim());
   if (!match) return null;
   return secondsToFrames(Number(match[1] ?? 0) * 60 + Number(match[2]!.replace(',', '.')));
 }

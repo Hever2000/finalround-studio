@@ -63,7 +63,8 @@ export function runShortcut(controller: EditorController, event: Pick<KeyboardEv
       controller.zoom(1 / 1.5);
       return true;
     case 'Escape':
-      if (controller.store.getState().panel) controller.closePanel();
+      if (controller.store.getState().drag) controller.cancelDrag();
+      else if (controller.store.getState().panel) controller.closePanel();
       else controller.selectClip(null);
       return true;
     default:

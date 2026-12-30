@@ -82,6 +82,17 @@ export function wavFile(channels: readonly Float32Array[], options: WavOptions =
   return file;
 }
 
+/** El mismo WAV en el formato para archivos de más de 4 GB: el tamaño del audio va en un bloque aparte. */
+export function wav64File(wav: Uint8Array, dataBytes: number | bigint, container = 'RF64'): Uint8Array<ArrayBuffer> {
+  const sizes = new Uint8Array(36);
+  sizes.set(new TextEncoder().encode('ds64'));
+  const view = new DataView(sizes.buffer);
+  view.setUint32(4, 28, true);
+  view.setBigUint64(8, BigInt(wav.length + 28), true);
+  view.setBigUint64(16, BigInt(dataBytes), true);
+  return concat([new TextEncoder().encode(container), new Uint8Array(4).fill(0xff), wav.subarray(8, 12), sizes, wav.subarray(12)]);
+}
+
 export function concat(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
   const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let offset = 0;
@@ -106,4 +117,27 @@ export function id3Tag(bytes: number): Uint8Array<ArrayBuffer> {
   const tag = Uint8Array.from({ length: bytes + 10 }, (_, i) => (i * 7919) & 0xff);
   tag.set([0x49, 0x44, 0x33, 3, 0, 0, (bytes >> 21) & 127, (bytes >> 14) & 127, (bytes >> 7) & 127, bytes & 127]);
   return tag;
+}
+
+export function randomBytes(length: number, seed = 1): Uint8Array<ArrayBuffer> {
+  let state = seed;
+  return Uint8Array.from({ length }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state >>> 24;
+  });
+}
+
+/** Etiqueta APEv2, que va al final del archivo. El encabezado es opcional y no cuenta en el tamaño que declara. */
+export function apeTag(content: Uint8Array, hasHeader = true): Uint8Array<ArrayBuffer> {
+  const edge = (isHeader: boolean) => {
+    const bytes = new Uint8Array(32);
+    bytes.set(new TextEncoder().encode('APETAGEX'));
+    const view = new DataView(bytes.buffer);
+    view.setUint32(8, 2000, true);
+    view.setUint32(12, content.length + 32, true);
+    view.setUint32(16, 1, true);
+    view.setUint32(20, ((hasHeader ? 0x80000000 : 0) | (isHeader ? 0x20000000 : 0)) >>> 0, true);
+    return bytes;
+  };
+  return concat([...(hasHeader ? [edge(true)] : []), content, edge(false)]);
 }

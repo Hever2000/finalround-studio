@@ -20,8 +20,7 @@ import {
 } from '@/ui/icons';
 import type { EditorTool } from './toolList';
 
-/** Cómo se muestra cada herramienta, en la barra y en «Más». */
-export const TOOL_ICONS: Record<EditorTool, ReactNode> = {
+const ICONS: Record<EditorTool, ReactNode> = {
   add: <AddSongIcon />,
   order: <OrderIcon />,
   master: <SlidersIcon />,
@@ -41,4 +40,6 @@ export const TOOL_ICONS: Record<EditorTool, ReactNode> = {
   keep: <KeepIcon />,
 };
 
-export const toolLabel = (tool: EditorTool): string => es.tools[tool];
+/** Cómo se muestra cada herramienta, en la barra y en «Más». Un bloque en silencio ofrece lo contrario. */
+export const toolView = (tool: EditorTool, isMuted: boolean): { icon: ReactNode; label: string } =>
+  tool === 'mute' && isMuted ? { icon: <VolumeIcon />, label: es.tools.unmute } : { icon: ICONS[tool], label: es.tools[tool] };

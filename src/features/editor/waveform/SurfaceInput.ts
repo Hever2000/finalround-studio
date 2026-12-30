@@ -87,7 +87,7 @@ export function attachSurfaceInput(surface: HTMLElement, controller: EditorContr
         if (!controller.startDrag(part)) return;
         grabbed = { x: fromX, time: xToTime(controller.view.getState().view, fromX) };
         setCursor(part === 'move' ? 'grabbing' : 'ew-resize');
-        scrollAtEdges(fromX, moveBlock, () => grabbed !== null);
+        scrollAtEdges(fromX, moveBlock, () => grabbed !== null && controller.store.getState().drag !== null);
       }
       moveBlock();
     },

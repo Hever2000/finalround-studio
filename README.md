@@ -76,7 +76,7 @@ Es un sitio estático, sin Functions. Las cabeceras de caché y seguridad están
 ## Instalación
 
 - **Android y computadora:** en Chrome o Edge, con el botón «Instalar» del inicio o desde el menú del navegador.
-- **iPhone y iPad:** en Safari, tocá Compartir y elegí «Agregar a inicio». Conviene hacerlo antes de importar canciones: Safari y la app instalada pueden no compartir los datos.
+- **iPhone y iPad:** en Safari, tocá Compartir y elegí «Agregar a inicio». Conviene hacerlo antes de empezar: la app instalada no comparte los datos con Safari y empieza vacía.
 
 ## Estructura
 

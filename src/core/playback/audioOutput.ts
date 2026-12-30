@@ -35,6 +35,11 @@ export class AudioOutput {
     return this.#context.state === 'running';
   }
 
+  /** Segundos de audio que ya pasaron. En iOS el estado puede decir que anda con el reloj quieto. */
+  get clock(): number {
+    return this.#context.currentTime;
+  }
+
   /** Lo que tarda el audio en salir por el parlante. */
   get latencyMs(): number {
     const { outputLatency, baseLatency } = this.#context;

@@ -20,6 +20,7 @@ export function MasterPanel() {
         format={formatDb}
         onChange={(value) => controller.preview((project) => updateMaster(project, { gainDb: value }))}
         onCommit={() => controller.commit()}
+        onCancel={() => controller.cancelPreview()}
       />
       <SwitchRow label={es.panel.normalize} detail={es.panel.normalizeDetail} checked={normalize} onChange={(checked) => controller.edit((project) => updateMaster(project, { normalize: checked }))} />
     </>

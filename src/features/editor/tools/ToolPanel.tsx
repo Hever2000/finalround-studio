@@ -10,7 +10,7 @@ export function ToolPanel({ title, subject, children }: { title: string; subject
     <section aria-label={title} className="flex min-h-0 flex-col rounded-t-2xl bg-surface lg:h-full lg:rounded-none lg:rounded-l-2xl short:h-full short:rounded-none short:rounded-l-2xl">
       <header className="flex items-center justify-between gap-3 pt-2 pr-3 pl-5">
         <div className="min-w-0">
-          <h2 className="font-display text-xl leading-tight font-bold">{title}</h2>
+          <h2 tabIndex={-1} className="outline-none font-display text-xl leading-tight font-bold">{title}</h2>
           <p className="truncate text-sm text-muted">{subject}</p>
         </div>
         <Button variant="secondary" onClick={() => controller.closePanel()}>

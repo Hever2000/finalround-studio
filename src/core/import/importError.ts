@@ -1,4 +1,5 @@
-const CODES = ['unsupported', 'corrupt', 'empty', 'quota', 'storage-unavailable', 'aborted'] as const;
+/** `corrupt` es solo lo que el decodificador rechaza. `unknown`, lo que falló sin que el archivo tenga la culpa. */
+const CODES = ['unsupported', 'corrupt', 'empty', 'unreadable', 'quota', 'storage-unavailable', 'aborted', 'unknown'] as const;
 
 export type ImportErrorCode = (typeof CODES)[number];
 
@@ -13,3 +14,6 @@ export class ImportError extends Error {
     this.code = code;
   }
 }
+
+/** El sistema no entrega el archivo: está en la nube sin descargar, o ya no está. */
+export const isReadError = (error: unknown): boolean => error instanceof DOMException && ['NotReadableError', 'NotFoundError'].includes(error.name);

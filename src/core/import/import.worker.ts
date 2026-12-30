@@ -9,5 +9,5 @@ export interface ImportRequest {
 
 serveJob(
   ({ file, sourceId }: ImportRequest, controls) => importToStorage(file, sourceId, controls),
-  (error) => (error instanceof ImportError ? error.code : 'corrupt'),
+  (error) => (error instanceof ImportError ? error.code : 'unknown'),
 );

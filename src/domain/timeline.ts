@@ -31,16 +31,22 @@ export const clipGap = ({ gap = 0 }: Pick<Clip, 'gap'>): number => Math.max(0, M
  */
 export function layoutProject(project: Pick<Project, 'clips'>): Layout {
   const items: LayoutItem[] = [];
-  for (const [index, clip] of project.clips.entries()) {
-    const length = clipLength(clip);
-    const previous = items[index - 1];
-    const gap = clipGap(clip);
-    const crossfadeIn = previous && gap === 0 ? Math.max(0, Math.min(Math.round(clip.crossfade), previous.length - previous.crossfadeIn, length)) : 0;
-    if (previous) previous.crossfadeOut = crossfadeIn;
-    const start = (previous?.end ?? 0) + gap - crossfadeIn;
-    items.push({ clip, index, start, length, end: start + length, gap, crossfadeIn, crossfadeOut: 0 });
+  for (const clip of project.clips) {
+    const previous = items.at(-1);
+    const item = layoutClip(clip, previous);
+    if (previous) previous.crossfadeOut = item.crossfadeIn;
+    items.push(item);
   }
   return { items, total: items.at(-1)?.end ?? 0 };
+}
+
+/** Dónde va un clip después de `previous`. No depende de los que siguen: `crossfadeOut` queda en cero. */
+export function layoutClip(clip: Clip, previous?: LayoutItem): LayoutItem {
+  const length = clipLength(clip);
+  const gap = clipGap(clip);
+  const crossfadeIn = previous && gap === 0 ? Math.max(0, Math.min(Math.round(clip.crossfade), previous.length - previous.crossfadeIn, length)) : 0;
+  const start = (previous?.end ?? 0) + gap - crossfadeIn;
+  return { clip, index: previous ? previous.index + 1 : 0, start, length, end: start + length, gap, crossfadeIn, crossfadeOut: 0 };
 }
 
 /** El clip que manda en `t`. En una transición, el que entra a partir de la mitad. En un silencio, ninguno. */

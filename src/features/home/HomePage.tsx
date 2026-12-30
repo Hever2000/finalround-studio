@@ -17,6 +17,7 @@ const RECENT = 4;
 export function HomePage() {
   const navigate = useNavigate();
   const recent = useProjects(RECENT);
+  const songs = useSongCount();
   const hasRecent = recent !== undefined && recent.projects.length > 0;
 
   const create = async (files: readonly File[] = []) => {
@@ -39,9 +40,9 @@ export function HomePage() {
         <p className="font-display text-lg font-bold">{es.app.name}</p>
         <ThemeToggle />
       </div>
-      <div className="grid gap-x-16 gap-y-10 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-16 gap-y-10 lg:grid-cols-2">
         <div>
-          <h1 className="font-display text-[3.25rem] leading-[0.92] font-extrabold tracking-tight text-balance lg:text-7xl">{es.home.title}</h1>
+          <h1 className="font-display text-[min(3.25rem,16.5vw)] leading-[0.92] font-extrabold tracking-tight text-balance lg:text-7xl">{es.home.title}</h1>
           <div className="mt-6 mb-6 grid gap-2.5 sm:max-w-md">
             <Button icon={<PlusIcon />} onClick={() => void create()} className="min-h-15 text-lg">
               {es.home.newProject}
@@ -50,8 +51,8 @@ export function HomePage() {
               {es.home.importSongs}
             </Button>
           </div>
-          <SongsLink />
-          <InstallHint />
+          <SongsLink count={songs} />
+          {recent && songs !== undefined && <InstallHint hasContent={hasRecent || songs > 0} />}
           <p className="max-w-md text-sm text-muted">{es.home.local}</p>
         </div>
         {recent?.projects.length === 0 && (
@@ -86,8 +87,7 @@ export function HomePage() {
 }
 
 /** Lo ya importado, a un toque. */
-function SongsLink() {
-  const count = useSongCount();
+function SongsLink({ count }: { count: number | undefined }) {
   return (
     <Link to="/songs" viewTransition className="mb-6 flex min-h-16 items-center gap-3 rounded-md border border-line/70 px-4 py-2.5 hover:bg-raised/60 sm:max-w-md">
       <MusicIcon className="size-6 shrink-0 text-muted" />

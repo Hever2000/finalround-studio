@@ -48,7 +48,7 @@ export class PlaybackQueue {
 
   receive(message: ToWorklet): void {
     if (message.type === 'block') this.#push(message);
-    else if (message.type === 'sync') this.#events.reply({ type: 'synced', frame: this.#positionOf(this.#current), played: this.#played });
+    else if (message.type === 'sync') this.#events.reply({ type: 'synced', frame: this.#positionOf(this.#upcoming ?? this.#current), played: this.#played });
   }
 
   setRunning(isRunning: boolean): void {
@@ -76,6 +76,11 @@ export class PlaybackQueue {
       this.#current = null;
       this.#events.onEnded(stream.epoch);
     }
+  }
+
+  /** Un salto que ya tiene audio y entra en el próximo instante: es de ahí de donde hay que seguir. */
+  get #upcoming(): Stream | null {
+    return this.#next?.since === null && this.#next.blocks.length > 0 ? this.#next : null;
   }
 
   #push(block: AudioBlock): void {

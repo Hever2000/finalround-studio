@@ -1,10 +1,12 @@
 import { es } from '@/core/i18n';
 import { setCrossfade, setGap, trimClip } from '@/domain/operations';
 import { framesToSeconds, secondsToFrames, type Clip, type TimeRange } from '@/domain/project';
+import { clipGap } from '@/domain/timeline';
 import { Button } from '@/ui/Button';
 import { PlayIcon } from '@/ui/icons';
 import { Segmented } from '@/ui/Segmented';
 import { Stepper } from '@/ui/Stepper';
+import { showToast } from '@/ui/toast';
 import { TimeField } from '../components/TimeField';
 import { formatSeconds } from '../format';
 import { jointKind } from '../waveform/Joints';
@@ -43,6 +45,17 @@ export function TransitionPanel({ clip: selected }: ClipPanelProps) {
     if (source) controller.edit((project) => trimClip(project, target.id, edges, source.frames));
   };
 
+  // Lo que quedó escrito puede llegar cuando ya se eligió otra unión: no tiene que volver a poner el silencio.
+  const resizeSilence = (gap: number) => {
+    const current = controller.project.clips.find(({ id }) => id === clip.id);
+    if (current && clipGap(current) > 0) controller.edit((project) => setGap(project, clip.id, Math.max(MIN_SILENCE, gap)));
+  };
+
+  const listen = () => {
+    if (controller.playFrom(next.start - next.gap - LEAD_IN, next.start + next.crossfadeIn)) showToast(es.editor.loopOff);
+  };
+  const isMissing = !sources[previous.clip.sourceId] || !sources[clip.sourceId];
+
   return (
     <>
       <Segmented
@@ -56,21 +69,25 @@ export function TransitionPanel({ clip: selected }: ClipPanelProps) {
           controller.edit((project) => (type === 'silence' ? setGap(project, clip.id, length) : setCrossfade(setGap(project, clip.id, 0), clip.id, type === 'crossfade' ? length : 0)));
         }}
       />
+      {/* Las claves: si otra canción ocupa el lugar, lo que se estaba escribiendo no es para ella. */}
       {/* Hasta el mínimo: quitarlo del todo es elegir «Corte directo». */}
       {kind === 'silence' && (
-        <TimeField label={es.panel.silenceLength} frames={next.gap} steps={STEPS} onChange={(gap) => controller.edit((project) => setGap(project, clip.id, Math.max(MIN_SILENCE, gap)))} />
+        <TimeField key={`silence-${clip.id}`} label={es.panel.silenceLength} frames={next.gap} steps={STEPS} onChange={resizeSilence} />
       )}
       {kind === 'crossfade' && (
         <div>
-          <Stepper label={es.panel.crossfadeLength} value={requested} min={0.5} max={12} step={0.5} resetTo={DEFAULT_SECONDS} format={formatSeconds} onChange={change} onCommit={() => controller.commit()} />
+          <Stepper label={es.panel.crossfadeLength} value={requested} min={0.5} max={12} step={0.5} resetTo={DEFAULT_SECONDS} format={formatSeconds} onChange={change} onCommit={() => controller.commit()} onCancel={() => controller.cancelPreview()} />
           {requested - actual > 0.05 && <p className="text-sm text-muted">{es.panel.crossfadeClamped(formatSeconds(actual))}</p>}
         </div>
       )}
-      <Button variant="secondary" icon={<PlayIcon />} className="w-full" onClick={() => controller.playFrom(next.start - next.gap - LEAD_IN)}>
+      <Button variant="secondary" icon={<PlayIcon />} className="w-full" onClick={listen}>
         {es.panel.listenTransition}
       </Button>
-      <TimeField label={es.panel.previousEnds(nameOf(previous.clip))} frames={previous.clip.end} steps={STEPS} onChange={(end) => trim(previous.clip, { end })} />
-      <TimeField label={es.panel.nextStarts(nameOf(clip))} frames={clip.start} steps={STEPS} onChange={(start) => trim(clip, { start })} />
+      {sources[previous.clip.sourceId] && (
+        <TimeField key={`end-${previous.clip.id}`} label={es.panel.previousEnds(nameOf(previous.clip))} frames={previous.clip.end} steps={STEPS} onChange={(end) => trim(previous.clip, { end })} />
+      )}
+      {sources[clip.sourceId] && <TimeField key={`start-${clip.id}`} label={es.panel.nextStarts(nameOf(clip))} frames={clip.start} steps={STEPS} onChange={(start) => trim(clip, { start })} />}
+      {isMissing && <p className="text-sm text-muted">{es.panel.trimMissing}</p>}
     </>
   );
 }

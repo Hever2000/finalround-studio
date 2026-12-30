@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { startJob } from '@/core/jobs';
 import { applyUpdate, beforeReload, installStore, listenForInstall, promptInstall } from '@/core/pwa';
 
 const reload = vi.fn<() => void>();
@@ -30,6 +31,17 @@ it('un guardado que falla o se traba no impide actualizar', async () => {
   expect(reload).toHaveBeenCalledOnce();
   for (const cancel of cancels) cancel();
   vi.useRealTimers();
+});
+
+it('no recarga si mientras se guardaba empezó una importación', async () => {
+  let finish: (() => void) | undefined;
+  const cancel = beforeReload(async () => void (finish = startJob('import')));
+  await applyUpdate();
+  expect(reload).not.toHaveBeenCalled();
+  finish?.();
+  cancel();
+  await applyUpdate();
+  expect(reload).toHaveBeenCalledOnce();
 });
 
 const mode = () => installStore.getState().mode;

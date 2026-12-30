@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ExportError, exportProject, type ExportErrorCode, type ExportOptions } from '@/core/export';
+import { startJob } from '@/core/jobs';
 
 export type ExportState =
   | { step: 'setup' }
@@ -37,6 +38,9 @@ export function useExport(): { state: ExportState; start: (request: Request) => 
     const controller = new AbortController();
     abort.current = controller;
     const { signal } = controller;
+    const finish = startJob('export');
+    // Cancelada ya no hay nada que perder, aunque el worker tarde un momento en cortar.
+    signal.addEventListener('abort', finish, { once: true });
     setState({ step: 'working', progress: 0 });
     try {
       const { file, frames } = await exportProject({
@@ -52,6 +56,8 @@ export function useExport(): { state: ExportState; start: (request: Request) => 
     } catch (error) {
       if (signal.aborted) return;
       setState({ step: 'failed', code: error instanceof ExportError ? error.code : 'failed' });
+    } finally {
+      finish();
     }
   };
 
