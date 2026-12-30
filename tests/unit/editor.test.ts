@@ -41,6 +41,21 @@ describe('historial del editor', () => {
     expect(controller.store.getState().history.past).toHaveLength(0);
   });
 
+  it('si el sistema corta el gesto, vuelve el valor de antes y el próximo control no lo pisa', () => {
+    const { controller } = editorOf(projectOf(clipOf('a', seconds(10))));
+    controller.edit((project) => updateClip(project, 'a', { semitones: 2 }));
+    controller.undo();
+    const { history } = controller.store.getState();
+    controller.preview((project) => updateClip(project, 'a', { speed: 1.5 }));
+    controller.cancelPreview();
+    // Lo que se podía rehacer sigue ahí.
+    expect(controller.store.getState().history).toBe(history);
+    controller.edit((project) => updateClip(project, 'a', { gainDb: 3 }));
+    controller.preview((project) => updateClip(project, 'a', { speed: 1.2 }));
+    controller.commit();
+    expect(controller.project.clips[0]).toMatchObject({ gainDb: 3, speed: 1.2 });
+  });
+
   it('un cambio sin efecto no guarda ni suma pasos', () => {
     const { controller, save } = editorOf(projectOf(clipOf('a', seconds(10))));
     expect(controller.edit((project) => updateClip(project, 'a', { speed: 1 }))).toBe(false);
@@ -162,6 +177,27 @@ describe('bucle', () => {
     controller.seek(seconds(1));
     controller.play();
     expect(player.seek).toHaveBeenLastCalledWith(seconds(5));
+  });
+});
+
+describe('escuchar desde un punto', () => {
+  it('apaga el bucle si no lo deja llegar, y lo dice', () => {
+    const { controller, player } = three();
+    controller.selectClip('b');
+    controller.startLoop();
+    expect(controller.playFrom(seconds(6), seconds(7))).toBe(false);
+    expect(controller.store.getState().loop).not.toBeNull();
+    // Desde adentro, pero hasta después de su final.
+    expect(controller.playFrom(seconds(6), seconds(9))).toBe(true);
+    expect(controller.store.getState().loop).toBeNull();
+
+    controller.startLoop();
+    expect(controller.playFrom(seconds(1), seconds(5))).toBe(true);
+    expect(player.seek).toHaveBeenLastCalledWith(seconds(1));
+
+    controller.selectClip(null);
+    controller.startLoop();
+    expect(controller.playFrom(-5, seconds(13))).toBe(false);
   });
 });
 
@@ -324,6 +360,17 @@ describe('guardado', () => {
     controller.dispose();
     expect(save).toHaveBeenCalledOnce();
     expect(player.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('una canción que llega después de salir no toca el proyecto cerrado', async () => {
+    const { controller, save, player } = editorOf(projectOf(clipOf('a', seconds(10))));
+    await controller.dispose();
+    player.setProject.mockClear();
+    expect(controller.addSources([sourceOf('s2', seconds(5))], {})).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(player.setProject).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(controller.project.clips).toHaveLength(1);
   });
 
   it('si falla avisa, y reintentar guarda lo último', async () => {

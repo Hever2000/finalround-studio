@@ -10,11 +10,15 @@ interface SheetProps {
   children: ReactNode;
   /** Acciones fijas al pie. */
   footer?: ReactNode;
+  /** Tocar el fondo no lo cierra: para lo que un toque sin querer haría perder. */
+  keepOnBackdrop?: boolean;
+  /** Escape tampoco lo cierra, ni el Atrás de Android, que llega igual. Quedan sus botones. */
+  keepOnEscape?: boolean;
 }
 
 /** Panel modal: desde abajo en el teléfono, centrado en pantallas anchas. */
-export function Sheet({ title, onClose, children, footer }: SheetProps) {
-  const { dialog, scroller } = useModal(onClose);
+export function Sheet({ title, onClose, children, footer, keepOnBackdrop, keepOnEscape }: SheetProps) {
+  const { dialog, scroller } = useModal(onClose, { keepOnBackdrop, keepOnEscape });
   const titleId = useId();
 
   return (

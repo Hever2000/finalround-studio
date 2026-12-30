@@ -1,5 +1,6 @@
 import { Workbox } from 'workbox-window';
 import { createStore } from 'zustand/vanilla';
+import { isWorking } from '../jobs';
 import { settleBeforeReload } from './reload';
 
 /** `ready`: hay una versión nueva esperando a que la persona la acepte. */
@@ -44,6 +45,8 @@ function watchUpdates(registration: ServiceWorkerRegistration | undefined): void
 /** Recarga la app. Quien la llame debe verificar antes que no haya audio. */
 export async function applyUpdate(): Promise<void> {
   await settleBeforeReload();
+  // Mientras se guardaba pudo empezar una importación: el aviso sigue ahí para después.
+  if (isWorking()) return;
   accepted = true;
   const registration = await navigator.serviceWorker.getRegistration();
   if (registration?.waiting) workbox?.messageSkipWaiting();

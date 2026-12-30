@@ -10,11 +10,15 @@ interface RangeProps {
   disabled?: boolean;
   className?: string;
   onChange: (value: number) => void;
+  /** Al apoyar el dedo o el mouse, antes del primer cambio. */
+  onStart?: () => void;
   /** Al soltar, para operaciones que no conviene repetir durante el arrastre. */
   onCommit?: () => void;
+  /** El sistema cortó el gesto, por ejemplo porque el dedo pasó a desplazar la página: tiene que volver el valor de antes. */
+  onCancel?: () => void;
 }
 
-export function Range({ label, value, min = 0, max, step, valueText, disabled, className = '', onChange, onCommit }: RangeProps) {
+export function Range({ label, value, min = 0, max, step, valueText, disabled, className = '', onChange, onStart, onCommit, onCancel }: RangeProps) {
   const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
     <input
@@ -27,7 +31,9 @@ export function Range({ label, value, min = 0, max, step, valueText, disabled, c
       value={value}
       disabled={disabled}
       onChange={(event) => onChange(Number(event.target.value))}
+      onPointerDown={onStart}
       onPointerUp={onCommit}
+      onPointerCancel={onCancel}
       onKeyUp={onCommit}
       onBlur={onCommit}
       className={`range w-full disabled:opacity-40 ${className}`}

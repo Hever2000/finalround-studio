@@ -111,6 +111,16 @@ describe('regla', () => {
     }
   });
 
+  it('en piezas de más de una hora los números tampoco se tocan', () => {
+    for (const hours of [1, 1.5, 3, 5]) {
+      const long = { width: 390, total: secondsToFrames(hours * 3600) };
+      const view = fitView(long);
+      const labels = rulerTicks(view, long).ticks.filter(({ isLabelled }) => isLabelled);
+      expect(labels.length).toBeGreaterThan(1);
+      expect(timeToX(view, labels[1]!.time) - timeToX(view, labels[0]!.time)).toBeGreaterThanOrEqual(64);
+    }
+  });
+
   it('empieza en cero y no pasa del final', () => {
     const { ticks } = rulerTicks(fitView(bounds), bounds);
     expect(ticks[0]).toEqual({ time: 0, isLabelled: true });

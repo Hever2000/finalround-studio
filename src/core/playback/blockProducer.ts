@@ -1,4 +1,4 @@
-import { clamp, MIN_CLIP_FRAMES, type TimeRange } from '@/domain/project';
+import { clamp, LIMITS, MIN_CLIP_FRAMES, type TimeRange } from '@/domain/project';
 import { createStereo, type StereoBlock } from '../audio/pcm';
 import type { ProjectRenderer } from '../render';
 import { fadeGain } from '../render/curves';
@@ -14,6 +14,8 @@ const PAUSED_FRAMES = 8192;
 const SETTLED_FRAMES = 16_384;
 /** 5 ms: une el final del loop con su comienzo. */
 const LOOP_FADE = 220;
+/** Lo que dura el bloque más corto a la velocidad máxima: el loop se mide en frames de salida. */
+const MIN_LOOP_FRAMES = Math.floor(MIN_CLIP_FRAMES / LIMITS.speed.max);
 
 interface Request {
   epoch: number;
@@ -34,6 +36,8 @@ interface Stream {
   isFinished: boolean;
   /** Lo que seguía después del loop, para mezclar con la vuelta siguiente. */
   tail: StereoBlock | null;
+  /** Una vuelta entera de un loop que entra en un bloque: son todas iguales, y calcular cada una tardaría más de lo que dura. */
+  turn: StereoBlock | null;
 }
 
 export interface BlockProducerOptions {
@@ -46,8 +50,10 @@ function fitLoop(loop: TimeRange | null, total: number): TimeRange | null {
   if (!loop) return null;
   const start = clamp(Math.round(loop.start), 0, total);
   const end = clamp(Math.round(loop.end), 0, total);
-  return end - start >= MIN_CLIP_FRAMES ? { start, end } : null;
+  return end - start >= MIN_LOOP_FRAMES ? { start, end } : null;
 }
+
+const copyOf = ({ left, right }: StereoBlock): StereoBlock => ({ left: left.slice(), right: right.slice() });
 
 function blendTail(tail: StereoBlock, block: StereoBlock): void {
   const frames = Math.min(tail.left.length, block.left.length);
@@ -171,6 +177,7 @@ export class BlockProducer {
       outstanding: 0,
       isFinished: false,
       tail: null,
+      turn: null,
     };
   }
 
@@ -179,12 +186,19 @@ export class BlockProducer {
     const frame = renderer.position;
     const isInLoop = loop !== null && frame < loop.end;
     const size = BLOCK_SIZES[Math.min(stream.sentBlocks, BLOCK_SIZES.length - 1)]!;
-    const block = (await renderer.render(isInLoop ? Math.min(size, loop.end - frame) : size)) ?? createStereo(0);
-    if (stream.tail) blendTail(stream.tail, block);
-    stream.tail = null;
-    if (isInLoop && renderer.position >= loop.end) {
-      stream.tail = await renderer.render(LOOP_FADE);
-      renderer.seek(loop.start);
+    let block: StereoBlock;
+    if (stream.turn) {
+      block = copyOf(stream.turn);
+    } else {
+      block = (await renderer.render(isInLoop ? Math.min(size, loop.end - frame) : size)) ?? createStereo(0);
+      const isRepeated = stream.tail !== null;
+      if (stream.tail) blendTail(stream.tail, block);
+      stream.tail = null;
+      if (isInLoop && renderer.position >= loop.end) {
+        if (isRepeated && frame === loop.start) stream.turn = copyOf(block);
+        stream.tail = await renderer.render(LOOP_FADE);
+        renderer.seek(loop.start);
+      }
     }
     // Mientras se calculaba pudo llegar un salto, o un worklet nuevo.
     if (stream !== this.#stream || (this.#pending && this.#pending.at !== 'live')) return;

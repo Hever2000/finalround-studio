@@ -29,10 +29,13 @@ function openSession(data: EditorData, release: () => void): EditorSession {
 }
 
 /** Suma al proyecto canciones que ya están guardadas. */
-export async function addSongs(controller: EditorController, sources: readonly Source[]): Promise<void> {
+async function addSongs(controller: EditorController, sources: readonly Source[]): Promise<void> {
   const analyses = await sourcesRepo.getAnalyses(sources.map(({ id }) => id));
   for (const { name } of controller.addSources(sources, analyses)) showToast(es.editor.recovered(name));
 }
+
+/** Lo mismo, a pedido de la persona: si falla, se lo dice. */
+export const addSavedSongs = (controller: EditorController, sources: readonly Source[]): Promise<void> => addSongs(controller, sources).catch(() => showToast(es.songs.addFailed));
 
 /** `busy`: está abierto en otra pestaña. */
 export type OpenResult = { status: 'ready'; session: EditorSession } | { status: 'missing' | 'busy' };

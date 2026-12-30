@@ -5,7 +5,8 @@ import { WAV_HEADER_BYTES, type WavQuality } from './format';
 
 /**
  * Ruido triangular de ±1 LSB, siempre el mismo: al bajar a 16 bits reemplaza la
- * distorsión de los pasajes muy suaves por un soplido inaudible.
+ * distorsión de los pasajes muy suaves por un soplido inaudible. Lo que ya es de 16
+ * bits no lo necesita: una canción sin cambios, y el silencio, salen idénticos.
  */
 function createDither(): () => number {
   let state = 1;
@@ -23,9 +24,9 @@ export function createWavEncoder(bits: WavQuality): FileEncoder {
   const dither = createDither();
 
   const quantize = (sample: number): number => {
-    // El silencio queda en cero exacto.
-    const noise = bits === 16 && sample !== 0 ? dither() : 0;
-    return Math.max(-scale, Math.min(scale - 1, Math.round(sample * scale + noise)));
+    const scaled = sample * scale;
+    const noise = bits === 16 && !Number.isInteger(scaled) ? dither() : 0;
+    return Math.max(-scale, Math.min(scale - 1, Math.round(scaled + noise)));
   };
 
   return {

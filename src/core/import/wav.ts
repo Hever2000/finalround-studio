@@ -5,6 +5,9 @@ const READ_BYTES = 256 * 1024;
 const FORMAT_PCM = 1;
 const FORMAT_FLOAT = 3;
 const FORMAT_EXTENSIBLE = 0xfffe;
+/** Los que pasan de 4 GB: el tamaño del audio va en un bloque aparte, y en su lugar queda `SIZE_ELSEWHERE`. */
+const LARGE_CONTAINERS = ['RF64', 'BW64'];
+const SIZE_ELSEWHERE = 0xffffffff;
 
 type ReadSample = (view: DataView, offset: number) => number;
 
@@ -38,7 +41,7 @@ async function readView(file: Blob, from: number, bytes: number): Promise<DataVi
 const tagAt = (view: DataView, offset: number): string => String.fromCharCode(...[0, 1, 2, 3].map((i) => view.getUint8(offset + i)));
 
 export function isWav(header: DataView): boolean {
-  return header.byteLength >= 12 && ['RIFF', 'RF64'].includes(tagAt(header, 0)) && tagAt(header, 8) === 'WAVE';
+  return header.byteLength >= 12 && ['RIFF', ...LARGE_CONTAINERS].includes(tagAt(header, 0)) && tagAt(header, 8) === 'WAVE';
 }
 
 function parseFormat(view: DataView): Omit<WavInfo, 'dataStart' | 'frames'> {
@@ -56,20 +59,42 @@ function parseFormat(view: DataView): Omit<WavInfo, 'dataStart' | 'frames'> {
   return { sampleRate, channels, frameBytes, readSample };
 }
 
+/** Si desde `offset` hay bloques, uno detrás del otro, justo hasta el final: el audio nunca da eso por casualidad. */
+async function isOnlyChunks(file: Blob, offset: number): Promise<boolean> {
+  let position = offset;
+  while (position + 8 <= file.size) {
+    const header = await readView(file, position, 8);
+    if (!/^[\x20-\x7e]{4}$/.test(tagAt(header, 0))) return false;
+    const size = header.getUint32(4, true);
+    position += 8 + size;
+    // Al último puede faltarle el relleno.
+    if (position < file.size) position += size % 2;
+  }
+  return position === file.size && position > offset;
+}
+
 export async function parseWav(file: Blob): Promise<WavInfo> {
   let format: ReturnType<typeof parseFormat> | undefined;
+  const isLarge = LARGE_CONTAINERS.includes(tagAt(await readView(file, 0, 4), 0));
+  let largeSize = SIZE_ELSEWHERE;
   let offset = 12;
   while (offset + 8 <= file.size) {
     const header = await readView(file, offset, 8);
     const tag = tagAt(header, 0);
-    const size = header.getUint32(4, true);
+    const declared = header.getUint32(4, true);
+    const size = tag === 'data' && declared === SIZE_ELSEWHERE ? largeSize : declared;
     const start = offset + 8;
     if (tag === 'fmt ') {
       format = parseFormat(await readView(file, start, Math.min(size, 40)));
+    } else if (tag === 'ds64' && isLarge && size >= 16) {
+      const sizes = await readView(file, start, 16);
+      if (sizes.byteLength < 16) throw new ImportError('corrupt');
+      // Primero va el tamaño del archivo, y después el del audio.
+      largeSize = Number(sizes.getBigUint64(8, true));
     } else if (tag === 'data') {
       if (!format) throw new ImportError('corrupt');
       // Quien graba en directo no sabe el tamaño y deja 0 o el máximo: vale lo que haya.
-      const available = file.size - start;
+      const available = size === 0 && (await isOnlyChunks(file, start)) ? 0 : file.size - start;
       const bytes = size === 0 ? available : Math.min(size, available);
       const frames = Math.floor(bytes / format.frameBytes);
       if (frames === 0) throw new ImportError('empty');

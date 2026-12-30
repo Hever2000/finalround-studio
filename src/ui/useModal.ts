@@ -3,13 +3,13 @@ import { playSheetExit } from './sheetExit';
 
 interface Modal {
   /** Para el `<dialog>`. El clic en el fondo es un atajo del puntero; con teclado se cierra con Escape. */
-  dialog: Pick<ComponentProps<'dialog'>, 'ref' | 'onCancel' | 'onPointerDown' | 'onClick'>;
+  dialog: Pick<ComponentProps<'dialog'>, 'ref' | 'onCancel' | 'onClose' | 'onPointerDown' | 'onClick'>;
   /** Para la parte que se desplaza. */
   scroller: RefObject<HTMLDivElement | null>;
 }
 
 /** Montar el panel lo abre y quitarlo lo cierra, con su animación de salida. */
-export function useModal(onClose: () => void): Modal {
+export function useModal(onClose: () => void, { keepOnBackdrop = false, keepOnEscape = false } = {}): Modal {
   const ref = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const isPressOnBackdrop = useRef(false);
@@ -36,14 +36,18 @@ export function useModal(onClose: () => void): Modal {
         // El selector de archivos también avisa con `cancel` si se cierra sin elegir.
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        onClose();
+        if (!keepOnEscape) onClose();
+      },
+      // Sin un toque reciente, Chrome no deja frenar el cierre: se vuelve a abrir.
+      onClose: ({ currentTarget }) => {
+        if (keepOnEscape && currentTarget.isConnected && !currentTarget.open) currentTarget.showModal();
       },
       // Seleccionar texto y soltar afuera también da un clic en el fondo.
       onPointerDown: (event) => {
         isPressOnBackdrop.current = event.target === event.currentTarget;
       },
       onClick: (event) => {
-        if (event.target === event.currentTarget && isPressOnBackdrop.current) onClose();
+        if (event.target === event.currentTarget && isPressOnBackdrop.current && !keepOnBackdrop) onClose();
       },
     },
   };

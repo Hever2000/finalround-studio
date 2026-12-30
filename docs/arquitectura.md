@@ -108,7 +108,7 @@ El PCM se escribe desde un worker y se lee desde cualquier hilo. Al importar, **
 
 ### Biblioteca de canciones
 
-Una canción importada queda en «Mis canciones» hasta que la persona la elimina, la use algún proyecto o no. Borrar un proyecto no la toca. Al abrir la app, `collectGarbage` solo borra archivos de audio **sin fila**, que deja una importación interrumpida, y conserva los de la última hora, que pueden ser de una en curso.
+Una canción importada queda en «Mis canciones» hasta que la persona la elimina, la use algún proyecto o no. Borrar un proyecto no la toca. Al abrir la app, `collectGarbage` solo borra archivos de audio **sin fila**, que deja una importación interrumpida. Si alguna pestaña está importando, o el navegador no tiene candados para saberlo, conserva los de la última hora.
 
 **Importar de nuevo no duplica.** `Source.fingerprint` identifica el archivo: su tamaño más un SHA-256 de todo el contenido. Como el navegador no calcula un hash de a partes, se calcula uno cada 4 MB y después el de todos juntos: nunca hay más de 4 MB en memoria. Mirar solo algunas partes sería más rápido, pero confundiría dos versiones de una canción que miden lo mismo.
 
@@ -133,12 +133,17 @@ Usan candados del navegador (Web Locks), que se sueltan solos si la pestaña se 
 
 - **Un proyecto se abre en una sola pestaña.** Si no, el último en guardar pisaría al otro. La segunda espera 1,5 s, que alcanza para una recarga, y después lo explica. Tampoco se puede eliminar ni renombrar desde la lista mientras esté abierto en otra.
 - **Cada pestaña es dueña de lo que exporta.** Se limpia lo propio y lo de las pestañas que ya no están.
+- **Importar toma un candado** (`claimImports`) antes de escribir audio, y lo suelta con la canción ya guardada. Así la limpieza de otra pestaña no borra un archivo en uso.
 
 ## PWA
 
-El service worker guarda la app completa para usarla sin conexión. Una versión nueva se avisa y espera a que la persona toque «Actualizar»: recargar sola podría cortar una importación o una exportación. Antes de recargar espera a que termine lo registrado con `beforeReload`, por ejemplo guardar el proyecto abierto.
+El service worker guarda la app completa para usarla sin conexión. Una versión nueva se avisa y espera a que la persona toque «Actualizar»: recargar sola podría cortar una importación o una exportación. Antes de recargar espera a que termine lo registrado con `beforeReload`, por ejemplo guardar el proyecto abierto. Mientras se importa o se exporta, el aviso no deja actualizar.
 
-El inicio ofrece instalar la app: con un botón si el navegador lo permite, o con los pasos en iOS. `listenForInstall` es lo primero del arranque, porque el navegador puede avisar que se puede instalar antes de que haya algo en pantalla.
+`core/jobs` cuenta esas importaciones y exportaciones. Mientras haya alguna, además, la pantalla no se apaga sola (Wake Lock), porque iOS puede frenar una página con el teléfono bloqueado.
+
+Si la app no llega a abrir, `public/boot-check.js` cambia el logo del arranque por una explicación: enseguida si su script falla o el navegador no lo entiende, y a los 30 segundos en cualquier otro caso. Es un script clásico y con sintaxis vieja, para que ande donde la app no.
+
+El inicio ofrece instalar la app: con un botón si el navegador lo permite, o con los pasos en iOS. Ahí aclara que la app instalada empieza vacía, porque no comparte los datos con Safari. `listenForInstall` es lo primero del arranque, porque el navegador puede avisar que se puede instalar antes de que haya algo en pantalla.
 
 ## Editor
 
@@ -150,10 +155,11 @@ El inicio ofrece instalar la app: con un botón si el navegador lo permite, o co
 | `position` | Cursor de reproducción | En cada cuadro, mientras suena |
 | `view` | Desplazamiento y acercamiento | En cada cuadro, mientras se mueve |
 
-- **Un gesto, un paso.** Mientras se arrastra un control, `preview` aplica cada valor sobre el proyecto como estaba al empezar, y no sobre el valor anterior. Así todo se deshace de una vez, y volver con el dedo deja todo como estaba.
-- **El bucle** es de la pieza entera o de un clip, por su id (`Loop`). Se decide al prenderlo: elegir otro no lo cambia, sigue al clip si se mueve o se recorta, y se apaga si el clip desaparece.
+- **Un gesto, un paso.** Mientras se arrastra un control, `preview` aplica cada valor sobre el proyecto como estaba al empezar, y no sobre el valor anterior. Así todo se deshace de una vez, y volver con el dedo deja todo como estaba. También el cursor, si recortar lo había corrido.
+- **Un gesto cortado no cuenta.** Si el sistema lo corta, por ejemplo porque el dedo pasó a desplazar el panel, `cancelPreview` vuelve a como estaba al empezar. Escape hace lo mismo al arrastrar un bloque. Si en el medio pasa otra cosa, como una canción que termina de importarse, el bloque se suelta ahí y lo que siga moviéndose el dedo no cambia nada.
+- **El bucle** es de la pieza entera o de un clip, por su id (`Loop`). Se decide al prenderlo: elegir otro no lo cambia, sigue al clip si se mueve o se recorta, y se apaga si el clip desaparece o si no deja escuchar la transición que se pidió.
 - **Guardado.** Enseguida, o 600 ms después del último valor si se arrastra un control. También al salir o al pasar a segundo plano. Si falla, queda un aviso fijo con la opción de reintentar.
-- **Salir.** Pregunta antes si hay cambios que no se pudieron guardar o canciones importándose, también con el botón Atrás.
+- **Salir.** Pregunta antes si hay cambios que no se pudieron guardar, canciones importándose o un archivo creándose, también con el botón Atrás.
 - **Proyectos sin usar.** Uno que se cierra sin canciones, sin cambios y sin nombre propio se borra, si lo guardado también está así. La página puede cerrarse antes de llegar a borrarlo: por eso las listas no los muestran (`listUsed`) y al abrir la app se borran los que quedaron (`removeUnused`), salvo los abiertos en otra pestaña, los de la última hora y los que tienen algo en un borrador.
 
 ### Onda
@@ -181,6 +187,8 @@ Para agregar una herramienta: su nombre en `toolList.ts`, el icono en `toolViews
 
 Tema oscuro por defecto. El champagne (`--cue`) señala solo el cursor de reproducción; no se usa para nada más.
 
-Los paneles de ajuste conviven con la onda y la reproducción: abajo en el teléfono, al costado en pantallas anchas o con el teléfono acostado. Los que piden una decisión (exportar, ordenar, cambiar el nombre) son modales.
+Los paneles de ajuste conviven con la onda y la reproducción: abajo en el teléfono, al costado en pantallas anchas o con el teléfono acostado. Los que piden una decisión (exportar, ordenar, cambiar el nombre) son modales. Mientras se crea un archivo, solo «Cancelar» y la cruz cierran el panel: ni el fondo, ni Escape, ni el Atrás de Android, que el navegador entrega como Escape.
+
+En el teléfono el panel toma el lugar de la barra que lo abrió: `usePanelFocus` lleva el foco a su título y al cerrarlo lo devuelve. Los controles de reproducción se acomodan al ancho de su columna, no al de la pantalla, porque el panel al costado se lo saca. Ese ancho se mide en `rem`: así también se acomodan con la letra agrandada, y lo que no entra a lo alto se desplaza.
 
 Los textos están en `src/core/i18n/es.ts`.

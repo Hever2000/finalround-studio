@@ -17,10 +17,12 @@ interface StepperProps {
   onChange: (value: number) => void;
   /** Al terminar un cambio: soltar el control o tocar un botón. Puede repetirse sin cambios nuevos. */
   onCommit?: () => void;
+  /** El sistema cortó el gesto: tiene que volver el valor de antes. */
+  onCancel?: () => void;
 }
 
 /** Ajuste numérico: el control para acercarse y los botones para afinar. */
-export function Stepper({ label, value, min, max, step, resetTo, format, disabled, onChange, onCommit }: StepperProps) {
+export function Stepper({ label, value, min, max, step, resetTo, format, disabled, onChange, onCommit, onCancel }: StepperProps) {
   const text = format(value);
   const set = (next: number) => {
     onChange(next);
@@ -47,7 +49,7 @@ export function Stepper({ label, value, min, max, step, resetTo, format, disable
         <IconButton label={es.stepper.decrease(label)} disabled={disabled || value <= min} onClick={() => move(-1)} className="-ml-2.5">
           <MinusIcon />
         </IconButton>
-        <Range label={label} value={value} min={min} max={max} step={step} valueText={text} disabled={disabled} onChange={onChange} onCommit={onCommit} />
+        <Range label={label} value={value} min={min} max={max} step={step} valueText={text} disabled={disabled} onChange={onChange} onCommit={onCommit} onCancel={onCancel} />
         <IconButton label={es.stepper.increase(label)} disabled={disabled || value >= max} onClick={() => move(1)} className="-mr-2.5">
           <PlusIcon />
         </IconButton>

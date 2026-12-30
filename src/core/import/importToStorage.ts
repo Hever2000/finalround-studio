@@ -1,7 +1,7 @@
 import { openPcmWriter, type PcmWriter } from '../storage/pcmStore';
 import { estimateStorage, isQuotaError } from '../storage/storage';
 import { decodeFile, type DecodedFile, type DecodeOptions } from './decodeFile';
-import { ImportError } from './importError';
+import { ImportError, isReadError, type ImportErrorCode } from './importError';
 
 async function checkSpace(bytes: number): Promise<void> {
   const estimate = await estimateStorage();
@@ -16,6 +16,13 @@ async function openWriter(sourceId: string): Promise<PcmWriter> {
   }
 }
 
+function codeOf(cause: unknown): ImportErrorCode {
+  if (isQuotaError(cause)) return 'quota';
+  if (isReadError(cause)) return 'unreadable';
+  // Del navegador, al escribir, o por falta de memoria. Los del decodificador son de otro tipo.
+  return cause instanceof DOMException || cause instanceof RangeError ? 'unknown' : 'corrupt';
+}
+
 /** Solo desde un worker. Si algo falla no queda nada escrito. */
 export async function importToStorage(file: Blob, sourceId: string, options: Pick<DecodeOptions, 'onProgress' | 'signal'>): Promise<DecodedFile> {
   const writer = await openWriter(sourceId);
@@ -26,6 +33,6 @@ export async function importToStorage(file: Blob, sourceId: string, options: Pic
   } catch (cause) {
     await writer.abort();
     if (cause instanceof ImportError) throw cause;
-    throw new ImportError(isQuotaError(cause) ? 'quota' : 'corrupt', { cause });
+    throw new ImportError(codeOf(cause), { cause });
   }
 }

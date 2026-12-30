@@ -22,7 +22,8 @@ export function Waveform() {
   const hasJoints = items.length > 1;
 
   return (
-    <div ref={box} className="relative min-h-0 flex-1 overflow-hidden select-none">
+    // El mínimo es lo que hace falta para que se vea la onda entre la regla y las uniones.
+    <div ref={box} className="relative min-h-29 flex-1 overflow-hidden select-none">
       <canvas ref={canvas} aria-hidden="true" className="pointer-events-none absolute inset-0 size-full" />
       <Surface lane={blockLane(0, hasJoints)} />
       {hasJoints && <Joints />}

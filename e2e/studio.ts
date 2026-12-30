@@ -49,6 +49,13 @@ export class Studio {
     await this.page.getByTestId('file-input').setInputFiles(songs);
     await expect(this.timeline).toBeVisible({ timeout: 30_000 });
     await expect(this.page.getByRole('list', { name: 'Canciones que se están importando' })).toHaveCount(0, { timeout: 30_000 });
+    // Mientras se anima el cambio de pantalla, los toques no llegan a la onda.
+    const isReachable = () =>
+      this.timeline.evaluate((element) => {
+        const { left, top, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+    await expect.poll(isReachable).toBe(true);
   }
 
   /** Toca la onda en una proporción de su ancho visible. */

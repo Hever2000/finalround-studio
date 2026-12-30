@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { integratedLoudness, normalizationGainDb } from '@/domain/loudness';
 import type { SourceAnalysis } from '@/domain/project';
 import { splitAt } from '@/domain/operations';
+import { randomizer } from '../helpers/random';
 import { clipOf, projectOf } from '../helpers/projects';
 
 type Biquad = { b: [number, number, number]; a: [number, number, number] };
@@ -59,6 +60,38 @@ describe('integratedLoudness', () => {
   });
 });
 
+const toLufs = (energy: number) => -0.691 + 10 * Math.log10(energy);
+const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+
+/** La norma escrita al pie de la letra, sin cuidar la velocidad: contra esto se compara. */
+function reference(spans: readonly Float32Array[]): number {
+  const windows = spans.flatMap((blocks) => Array.from({ length: Math.max(0, blocks.length - 3) }, (_, i) => average([...blocks.subarray(i, i + 4)])));
+  const audible = windows.filter((energy) => toLufs(energy) > -70);
+  if (audible.length === 0) return -Infinity;
+  const threshold = toLufs(average(audible)) - 10;
+  return toLufs(average(audible.filter((energy) => toLufs(energy) > threshold)));
+}
+
+/** Pasajes de volumen muy distinto, con silencios. */
+function randomSong(seed: number, blocks: number): Float32Array {
+  const { between } = randomizer(seed);
+  let lufs = -20;
+  return Float32Array.from({ length: blocks }, (_, i) => {
+    if (i % 25 === 0) lufs = between(-85, -5);
+    return between(0, 9) === 0 ? 0 : 10 ** ((lufs + between(-30, 30) / 10) / 10);
+  });
+}
+
+it('mide lo mismo que la norma escrita al pie de la letra', () => {
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const blocks = randomSong(seed, seed * 3);
+    const expected = reference([blocks]);
+    const measured = integratedLoudness(blocks);
+    if (expected === -Infinity) expect(measured).toBe(-Infinity);
+    else expect(Math.abs(measured - expected), `caso ${seed}`).toBeLessThan(1e-9);
+  }
+});
+
 const S = 44_100;
 const analysis = (id: string, loudnessBlocks: Float32Array): Record<string, SourceAnalysis> => ({
   [`src-${id}`]: { sourceId: `src-${id}`, peaksPerSecond: 100, peaks: new Int8Array(), loudnessBlocks, peak: 1 },
@@ -79,6 +112,32 @@ describe('normalizationGainDb', () => {
     const cut = splitAt(project, 10 * S);
     expect(cut.clips).toHaveLength(2);
     expect(normalizationGainDb(cut, analyses)['src-a']).toBeCloseTo(normalizationGainDb(project, analyses)['src-a']!, 6);
+  });
+
+  it('con varias partes de una canción, las mide juntas', () => {
+    const blocks = randomSong(4, 600);
+    const project = normalized(...[[400, 500], [30, 90], [80, 200]].map(([from, to], i) => clipOf(String(i), to! * 4410, { sourceId: 'src-a', start: from! * 4410 })));
+    const expected = -14 - reference([blocks.subarray(30, 200), blocks.subarray(400, 500)]);
+    expect(Math.abs(normalizationGainDb(project, analysis('a', blocks))['src-a']! - expected)).toBeLessThan(1e-9);
+  });
+
+  it('no vuelve a medir si se usan las mismas partes, y sí cuando cambian', () => {
+    const blocks = join(level(-20, 10), level(-12, 10));
+    const analyses = analysis('a', blocks);
+    const project = normalized(clipOf('a', 10 * S));
+    const read = vi.spyOn(Math, 'log10');
+    const first = normalizationGainDb(project, analyses);
+    expect(read).toHaveBeenCalled();
+    read.mockClear();
+    // Otra copia del análisis, como la que arma cada pantalla, con los mismos datos adentro.
+    const louder = { ...project, clips: project.clips.map((clip) => ({ ...clip, gainDb: 3, fadeIn: 500 })) };
+    expect(normalizationGainDb(louder, { 'src-a': { ...analyses['src-a']! } })).toEqual(first);
+    expect(read).not.toHaveBeenCalled();
+    const longer = normalized(clipOf('a', 20 * S));
+    expect(normalizationGainDb(longer, analyses)).not.toEqual(first);
+    expect(normalizationGainDb(project, analyses)).toEqual(first);
+    // La misma canción, medida de nuevo.
+    expect(normalizationGainDb(project, analysis('a', level(-16, 20)))['src-a']).toBeCloseTo(2, 3);
   });
 
   it('mide solo lo que el proyecto usa', () => {

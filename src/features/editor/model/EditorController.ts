@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { createHistory, push, redo, undo, type History } from '@/domain/history';
 import { addSources, duplicateClip, keepClip, removeClip, renameProject, splitAt } from '@/domain/operations';
-import { clamp, type Project, type Source, type SourceAnalysis, type TimeRange } from '@/domain/project';
+import { clamp, type Clip, type Project, type Source, type SourceAnalysis, type TimeRange } from '@/domain/project';
 import { clipAt } from '@/domain/timeline';
 import { defaultName } from '@/features/projects';
 import { canZoomOut, clampView, fitView, followView, isVisible, panView, xToTime, zoomView, type Bounds, type View } from '../waveform/geometry';
@@ -96,10 +96,14 @@ export class EditorController {
   #followAfter = 0;
   #liveTimer: ReturnType<typeof setTimeout> | undefined;
   #lastLoop: TimeRange | null = null;
+  /** Durante un gesto, desde dónde se corrió el cursor porque la pieza quedó más corta, y hasta dónde. */
+  #pushed: { from: number; to: number } | null = null;
   /** Mientras se arrastra un fragmento, la vista no se achica con la pieza: se movería bajo el dedo. */
   #drag: { base: Project; clipId: string; part: BlockPart; total: number; wasFitted: boolean } | null = null;
   #scrub: { wasPlaying: boolean } | null = null;
+  /** Ya se soltó, y la vista se está acomodando. */
   #settle: { frame: number; finish: () => void } | null = null;
+  #isDisposed = false;
   readonly #unsubscribe: () => void;
 
   constructor({ project, sources, analyses, missing, player, save, saveDraft, isFull }: EditorOptions) {
@@ -158,9 +162,16 @@ export class EditorController {
   commit(): void {
     this.endScrub();
     this.#gesture = null;
+    this.#pushed = null;
     if (this.#liveTimer !== undefined) this.#syncPlayer();
     this.#settle?.finish();
     this.#release();
+  }
+
+  /** El sistema cortó el gesto: todo vuelve a como estaba al empezar. */
+  cancelPreview(): void {
+    if (this.#gesture) this.#apply(this.#gesture, (project) => project);
+    this.commit();
   }
 
   undo(): boolean {
@@ -180,6 +191,8 @@ export class EditorController {
    * perdido su audio no se agrega de nuevo: lo recupera. Devuelve cuáles.
    */
   addSources(added: readonly Source[], addedAnalyses: Readonly<Record<string, SourceAnalysis>>): Source[] {
+    // Una importación puede terminar cuando ya se salió del proyecto.
+    if (this.#isDisposed) return [];
     const { sources, analyses, missing } = this.store.getState();
     const isRecovered = ({ id }: Source) => missing.includes(id) && this.project.clips.some(({ sourceId }) => sourceId === id);
     const recovered = added.filter(isRecovered);
@@ -215,14 +228,19 @@ export class EditorController {
   }
 
   removeClip(id: string): void {
-    const item = layoutOf(this.project).items.find(({ clip }) => clip.id === id);
+    const before = layoutOf(this.project);
+    const item = before.items.find(({ clip }) => clip.id === id);
     if (!item) return;
     // Antes de borrar: si la pieza queda más corta, el cursor se corre solo.
     const position = this.position.getState().frame;
+    // La música del cursor. Un silencio va con el fragmento que sigue.
+    const heard = clipAt(before, position) ?? before.items.find(({ start }) => start > position);
     this.edit((project) => removeClip(project, id));
-    // Su silencio se va con él.
-    const from = item.start - item.gap;
-    if (position > from) this.seek(Math.max(from, position - item.length - item.gap));
+    const after = layoutOf(this.project);
+    const moved = after.items.find(({ clip }) => clip.id === heard?.clip.id);
+    // Lo que sigue no siempre se corre lo que duraba: puede haber fundidos cruzados.
+    const target = !heard ? after.total : heard === item ? Math.min(position, item.start - item.gap) : moved ? position + moved.start - heard.start : position;
+    if (target !== this.position.getState().frame) this.seek(target);
   }
 
   /** El cursor sigue en la misma música, si es de ese fragmento. */
@@ -238,6 +256,7 @@ export class EditorController {
   /** `false` si no hay un fragmento elegido. */
   startDrag(part: BlockPart): boolean {
     this.commit();
+    this.#settle?.finish();
     const { selectedClipId: clipId } = this.store.getState();
     if (!clipId) return false;
     const { total } = layoutOf(this.project);
@@ -246,7 +265,7 @@ export class EditorController {
     return true;
   }
 
-  /** `by`: frames desde donde se lo agarró. */
+  /** `by`: frames desde donde se lo agarró. Si otra acción ya lo soltó, lo que se siga moviendo no cuenta. */
   dragBy(by: number, snap: number): void {
     if (!this.#drag) return;
     const { base, clipId, part } = this.#drag;
@@ -254,10 +273,7 @@ export class EditorController {
   }
 
   cancelDrag(): void {
-    if (!this.#drag) return;
-    const { base } = this.#drag;
-    this.preview(() => base);
-    this.commit();
+    if (this.#drag) this.cancelPreview();
   }
 
   /** Lo mismo que arrastrar, con el teclado: un paso por tecla. */
@@ -276,6 +292,7 @@ export class EditorController {
   #release(): void {
     const drag = this.#drag;
     if (!drag) return;
+    this.#drag = null;
     this.store.setState({ drag: null });
     const from = this.view.getState().view;
     const bounds = { width: this.view.getState().width, total: this.total };
@@ -283,7 +300,6 @@ export class EditorController {
     const finish = () => {
       cancelAnimationFrame(this.#settle?.frame ?? 0);
       this.#settle = null;
-      this.#drag = null;
       this.view.setState({ view: to });
       this.#followAfter = performance.now() + FOLLOW_PAUSE_MS;
     };
@@ -307,14 +323,19 @@ export class EditorController {
     this.store.setState((state) => ({ selectedClipId: id, panel: id ? state.panel : closeIfOrphan(state.panel) }));
   }
 
-  /** El fragmento elegido. Si no hay, elige el que está bajo el cursor; en un silencio no hay ninguno. */
-  ensureSelected(): string | null {
+  /** Sobre qué actúa una herramienta: el fragmento elegido o, si no hay, el que está bajo el cursor. En un silencio no hay ninguno. */
+  get targetClip(): Clip | null {
     const { selectedClipId } = this.store.getState();
-    if (selectedClipId) return selectedClipId;
-    const { items, total } = layoutOf(this.project);
-    const item = clipAt({ items, total }, Math.min(this.position.getState().frame, total - 1));
-    if (item) this.selectClip(item.clip.id);
-    return item?.clip.id ?? null;
+    if (selectedClipId) return this.project.clips.find(({ id }) => id === selectedClipId) ?? null;
+    const layout = layoutOf(this.project);
+    return clipAt(layout, Math.min(this.position.getState().frame, layout.total - 1))?.clip ?? null;
+  }
+
+  /** Deja elegido `targetClip`. */
+  ensureSelected(): string | null {
+    const id = this.targetClip?.id ?? null;
+    if (id && id !== this.store.getState().selectedClipId) this.selectClip(id);
+    return id;
   }
 
   /** `false` si no hay sobre qué usarlo. */
@@ -363,9 +384,14 @@ export class EditorController {
     this.#player.setMediaKeys(isEnabled);
   }
 
-  playFrom(frame: number): void {
+  /** Un bucle que no llega de `frame` a `through` se apaga: no dejaría escucharlo. `true` si lo apagó. */
+  playFrom(frame: number, through = frame): boolean {
+    const range = this.store.getState().loop?.clipId ? this.#loopRange() : null;
+    const isInTheWay = range !== null && (frame < range.start || through >= range.end);
+    if (isInTheWay) this.stopLoop();
     this.seek(frame);
     this.play();
+    return isInTheWay;
   }
 
   seek(frame: number): void {
@@ -430,9 +456,11 @@ export class EditorController {
   setWidth(width: number): void {
     const previous = this.view.getState();
     if (width === previous.width) return;
-    const wasFitted = previous.width === 0 || !canZoomOut(previous.view, this.#bounds);
+    this.#settle?.finish();
+    const { view } = this.view.getState();
+    const wasFitted = previous.width === 0 || !canZoomOut(view, this.#bounds);
     this.view.setState({ width });
-    this.view.setState({ view: wasFitted ? fitView(this.#bounds) : clampView(previous.view, this.#bounds) });
+    this.view.setState({ view: wasFitted ? fitView(this.#bounds) : clampView(view, this.#bounds) });
   }
 
   /** Movimiento hecho a mano: la reproducción deja de arrastrar la vista por un rato. */
@@ -481,6 +509,7 @@ export class EditorController {
 
   /** `false` si lo último no se pudo guardar: queda como borrador. */
   async dispose(): Promise<boolean> {
+    this.#isDisposed = true;
     // Sin esto, soltar el cursor volvería a reproducir.
     this.#scrub = null;
     this.commit();
@@ -510,6 +539,8 @@ export class EditorController {
 
   #show(history: History): void {
     const project = history.present;
+    // Si la vista se estaba acomodando, iba hacia lo que duraba antes de este cambio.
+    this.#settle?.finish();
     const wasFitted = !canZoomOut(this.view.getState().view, this.#bounds);
     const { total } = layoutOf(project);
     const exists = (clipId: string | null) => project.clips.some(({ id }) => id === clipId);
@@ -526,8 +557,19 @@ export class EditorController {
     if (this.view.getState().width > 0) this.#setView(wasFitted && !this.#drag ? fitView(this.#bounds) : this.view.getState().view);
     if (this.#gesture) this.#liveTimer ??= setTimeout(() => this.#syncPlayer(), LIVE_UPDATE_MS);
     else this.#syncPlayer();
-    if (this.position.getState().frame > total) this.seek(total);
+    this.#keepCursorInside(total);
     this.#autosave.schedule(project, this.#gesture !== null);
+  }
+
+  /** Si la pieza se acorta, el cursor queda en su final. Si vuelve a alargarse en el mismo gesto, vuelve con ella. */
+  #keepCursorInside(total: number): void {
+    const { frame } = this.position.getState();
+    const from = this.#pushed?.to === frame ? this.#pushed.from : frame;
+    const to = Math.min(from, total);
+    // El reproductor no salta más allá de lo que sabe que dura la pieza.
+    if (to > frame) this.#syncPlayer();
+    if (to !== frame) this.seek(to);
+    this.#pushed = this.#gesture && to < from ? { from, to } : null;
   }
 
   #setView(view: View): void {
@@ -569,7 +611,7 @@ export class EditorController {
   readonly #tick = (now: number): void => {
     this.#readPosition();
     const { view, width } = this.view.getState();
-    if (width > 0 && now > this.#followAfter && !this.#drag) {
+    if (width > 0 && now > this.#followAfter && !this.#drag && !this.#settle) {
       this.#setView(followView(view, this.position.getState().frame, this.#bounds, !prefersReducedMotion()));
     }
     this.#frame = requestAnimationFrame(this.#tick);

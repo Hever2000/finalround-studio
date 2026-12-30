@@ -16,9 +16,10 @@ import { TopBar } from './components/TopBar';
 import { Transport } from './components/Transport';
 import { useController, useEditor, useProject, useSession } from './model/context';
 import type { EditorController } from './model/EditorController';
-import { addSongs } from './openEditor';
+import { addSavedSongs } from './openEditor';
 import { ActivePanel } from './tools/panels';
 import { useToolActions } from './tools/useToolActions';
+import { usePanelFocus } from './usePanelFocus';
 import { useShortcuts } from './useShortcuts';
 import { Overview } from './waveform/Overview';
 import { Waveform } from './waveform/Waveform';
@@ -29,6 +30,7 @@ export function Editor() {
   const { controller, imports } = useSession();
   const project = useProject();
   const panel = useEditor((state) => state.panel);
+  const slot = usePanelFocus(panel);
   const [sheet, setSheet] = useState<OpenSheet | null>(null);
   const { input, pick } = useFilePicker((files) => imports.add(files));
   const isDropping = useFileDrop((files) => imports.add(files));
@@ -60,7 +62,8 @@ export function Editor() {
         <EmptyEditor hasSongs={songCount !== undefined && songCount > 0} onPick={() => pickSongs('add')} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row short:flex-row">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:pb-2">
+          {/* Con la letra agrandada no entra todo: se desplaza, en vez de aplastar la onda. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain lg:pb-2">
             <Overview />
             <Waveform />
             <Transport />
@@ -70,7 +73,7 @@ export function Editor() {
             </div>
           </div>
           {panel && (
-            <div className="panel-slot max-h-[46dvh] cramped:max-h-[42dvh] shrink-0 bg-surface pb-[env(safe-area-inset-bottom)] lg:max-h-none lg:w-96 lg:bg-transparent short:max-h-none short:w-76 short:bg-transparent">
+            <div ref={slot} className="flex max-h-[46dvh] shrink-0 flex-col bg-surface pb-[env(safe-area-inset-bottom)] cramped:max-h-[42dvh] lg:max-h-none lg:w-96 lg:max-w-3/5 lg:bg-transparent short:max-h-none short:w-76 short:max-w-3/5 short:bg-transparent">
               <ActivePanel />
             </div>
           )}
@@ -106,7 +109,7 @@ function AddSongs({ onImport, onClose }: { onImport: () => void; onClose: () => 
         onClose();
       }}
       onAdd={(sources) => {
-        void addSongs(controller, sources);
+        void addSavedSongs(controller, sources);
         onClose();
       }}
     />

@@ -75,8 +75,28 @@
     }
   }
 }
-/* Con alto de sobra se puede asomar lo que sigue. */
-@custom-variant tall (@media (min-height: 44rem));
+
+/*
+ * Reproducción en una sola fila: hace falta ancho en su columna, no en la pantalla,
+ * porque el panel abierto se lo saca. En rem, para contar también la letra agrandada.
+ */
+@custom-variant in-row {
+  @media (width >= 64rem), ((orientation: landscape) and (max-height: 32rem)) {
+    @container (width >= 34rem) {
+      @slot;
+    }
+  }
+}
+/* Con un panel al costado y sin lugar para una fila entera. */
+@custom-variant squeezed {
+  @media (orientation: landscape) and (max-height: 32rem) and (width < 64rem) {
+    @container (width < 34rem) {
+      [data-panel='open'] & {
+        @slot;
+      }
+    }
+  }
+}
 
 @layer base {
   html {
@@ -142,7 +162,8 @@
     height: 2.75rem;
     background: transparent;
     cursor: pointer;
-    touch-action: none;
+    /* Deslizar hacia arriba o abajo desplaza el panel. */
+    touch-action: pan-y;
   }
   .range::-webkit-slider-runnable-track {
     height: 4px;

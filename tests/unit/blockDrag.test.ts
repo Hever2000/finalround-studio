@@ -6,6 +6,7 @@ import { clipGap, layoutProject } from '@/domain/timeline';
 import { dragBlock } from '@/features/editor/model/blockDrag';
 import { blockControls, fitView, timeToX, xToTime } from '@/features/editor/waveform/geometry';
 import { attachSurfaceInput } from '@/features/editor/waveform/SurfaceInput';
+import { runShortcut } from '@/features/editor/useShortcuts';
 import { editorOf, sourceOf } from '../helpers/editor';
 import { clipOf, projectOf } from '../helpers/projects';
 
@@ -68,6 +69,66 @@ describe('arrastrar un fragmento', () => {
     controller.dragBy(seconds(9), 0);
     expect(starts(controller.project)).toEqual([0, 10]);
     expect(controller.store.getState().drag).toBeNull();
+  });
+
+  it('una canción que termina de importarse a mitad del gesto no se pierde al seguir moviendo el dedo', () => {
+    const { controller } = cutSong(false);
+    controller.startDrag('end');
+    controller.dragBy(-seconds(3), 0);
+    controller.addSources([sourceOf('s2', seconds(5))], {});
+    controller.dragBy(-seconds(4), 0);
+    expect(controller.project.clips).toHaveLength(3);
+    vi.advanceTimersByTime(300);
+    // La vista queda en lo que dura ahora, con la canción nueva.
+    expect(controller.view.getState().view).toEqual(fitView({ width: WIDTH, total: seconds(22) }));
+  });
+
+  it('deshacer a mitad del gesto se puede rehacer, aunque el dedo siga', () => {
+    const { controller } = cutSong(false);
+    controller.startDrag('end');
+    controller.dragBy(-seconds(3), 0);
+    controller.undo();
+    const { history } = controller.store.getState();
+    controller.dragBy(-seconds(4), 0);
+    expect(controller.store.getState().history).toBe(history);
+    expect(history.future).toHaveLength(1);
+  });
+
+  it('recortar hasta antes del cursor y volver lo deja donde estaba, también si se corta el gesto', () => {
+    const { controller, player } = cutSong();
+    controller.seek(seconds(19));
+    const { frame } = controller.position.getState();
+    controller.startDrag('end');
+    controller.dragBy(-seconds(5), 0);
+    expect(controller.position.getState().frame).toBe(seconds(15));
+    controller.dragBy(-seconds(3), 0);
+    expect(controller.position.getState().frame).toBe(seconds(17));
+    controller.dragBy(0, 0);
+    expect(controller.position.getState().frame).toBe(frame);
+    controller.dragBy(-seconds(5), 0);
+    controller.cancelDrag();
+    expect(controller.position.getState().frame).toBe(frame);
+    // El reproductor no salta más allá de lo que sabe que dura: primero tiene que saberlo.
+    expect(player.seek).toHaveBeenLastCalledWith(frame);
+    expect(player.seek.mock.invocationCallOrder.at(-1)).toBeGreaterThan(player.setProject.mock.invocationCallOrder.at(-1)!);
+
+    controller.startDrag('end');
+    controller.dragBy(-seconds(5), 0);
+    controller.commit();
+    expect(controller.position.getState().frame).toBe(seconds(15));
+    controller.undo();
+    expect(controller.position.getState().frame).toBe(seconds(15));
+  });
+
+  it('Escape corta el gesto y no suelta el fragmento', () => {
+    const { controller } = cutSong();
+    const before = controller.store.getState();
+    controller.startDrag('move');
+    controller.dragBy(seconds(3), 0);
+    expect(runShortcut(controller, { key: 'Escape', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false })).toBe(true);
+    controller.dragBy(seconds(4), 0);
+    controller.commit();
+    expect(controller.store.getState()).toMatchObject({ history: before.history, selectedClipId: before.selectedClipId, drag: null });
   });
 
   it('con la pieza entera a la vista, la escala no cambia hasta soltar', () => {
@@ -169,6 +230,23 @@ describe('arrastrar un fragmento', () => {
     controller.seek(seconds(14));
     controller.removeClip('b');
     expect(controller.position.getState().frame).toBe(seconds(7));
+  });
+
+  it('eliminar un fragmento con fundido cruzado deja el cursor en la misma música', () => {
+    const [a, b, c] = [clipOf('a', seconds(10)), clipOf('b', seconds(10), { crossfade: seconds(2) }), clipOf('c', seconds(10), { crossfade: seconds(3) })];
+    const after = (second: number) => {
+      const { controller } = editorOf(projectOf(a, b, c));
+      controller.seek(seconds(second));
+      controller.removeClip('b');
+      return controller.position.getState().frame / 44_100;
+    };
+    // «c» empezaba en 15 y pasa a 7.
+    expect(after(20)).toBe(12);
+    // Al final sigue al final, y lo que está antes no se mueve.
+    expect(after(25)).toBe(17);
+    expect(after(5)).toBe(5);
+    expect(after(8.5)).toBe(8.5);
+    expect(after(12)).toBe(8);
   });
 
   it('en un silencio, una herramienta no tiene sobre qué actuar', () => {

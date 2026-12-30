@@ -31,6 +31,8 @@ export function SpeedPanel({ clip }: ClipPanelProps) {
   };
 
   const fitTo = (frames: number) => {
+    // Lo que quedó escrito puede llegar cuando el bloque ya se eliminó.
+    if (!controller.project.clips.some(({ id }) => id === clip.id)) return;
     const shortest = clipLength({ ...clip, speed: LIMITS.speed.max });
     const longest = clipLength({ ...clip, speed: LIMITS.speed.min });
     if (frames < shortest || frames > longest) showToast(es.panel.durationClamped(formatTime(shortest), formatTime(longest)));
@@ -48,6 +50,7 @@ export function SpeedPanel({ clip }: ClipPanelProps) {
         format={formatSpeed}
         onChange={preview}
         onCommit={() => controller.commit()}
+        onCancel={() => controller.cancelPreview()}
       />
       <Chips label={es.panel.presets(es.tools.speed)} options={PRESETS} value={clip.speed} onChange={set} />
       <div className="flex items-end gap-4">

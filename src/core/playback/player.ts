@@ -18,7 +18,7 @@ export interface PlayerState {
 const SUSPEND_DELAY_MS = 80;
 /** Si el canal directo entre el worker y el audio no contesta, se pasa por la página. */
 const CONNECT_TIMEOUT_MS = 700;
-/** Un contexto que no arranca en este tiempo no va a arrancar: se descarta. */
+/** Un contexto cuyo reloj no avanza en este tiempo no va a arrancar: se descarta. */
 const RESUME_TIMEOUT_MS = 4000;
 
 /** iOS deja mudo o cerrado el audio de una app que pasó a segundo plano. */
@@ -109,11 +109,10 @@ export class Player {
       const output = this.#output!;
       output.resume();
       this.#update({ status: 'loading', error: null });
-      this.#later(RESUME_TIMEOUT_MS, () => {
-        if (isCurrent() && !output.isRunning) this.#closeOutput();
-      });
       await this.#connection;
       if (!isCurrent()) return;
+      // Recién acá: en un teléfono lento, la primera carga tarda y no es una falla.
+      this.#watchClock(output, isCurrent);
       output.setRunning(true);
       this.#post({ type: 'run', isRunning: true });
       this.#wantsMediaKeys = true;
@@ -123,6 +122,20 @@ export class Player {
       this.#closeOutput();
       this.#fail('failed', error);
     }
+  }
+
+  /** Mientras no suene, controla que el reloj avance. Que falte audio no importa: el primer bloque puede demorar. */
+  #watchClock(output: AudioOutput, isCurrent: () => boolean): void {
+    const from = output.clock;
+    this.#later(RESUME_TIMEOUT_MS, () => {
+      if (!isCurrent() || this.#state.status !== 'loading') return;
+      if (output.isRunning && output.clock > from) {
+        this.#watchClock(output, isCurrent);
+        return;
+      }
+      this.#closeOutput();
+      this.#fail('failed', 'la salida de audio no arranca');
+    });
   }
 
   pause(): void {

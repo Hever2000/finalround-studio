@@ -11,6 +11,7 @@ import { canZoomIn, canZoomOut } from '../waveform/geometry';
 
 const ZOOM_STEP = 1.8;
 const SKIP = secondsToFrames(5);
+const SIDE_BUTTON = 'size-12 @max-[18rem]:size-11';
 
 export function Transport() {
   const controller = useController();
@@ -19,26 +20,28 @@ export function Transport() {
   const skip = (frames: number) => controller.seekVisible(controller.position.getState().frame + frames);
 
   return (
-    <div className="grid grid-cols-[1fr_auto] items-center gap-y-1 px-4 lg:grid-cols-[1fr_auto_1fr] lg:px-6 lg:py-2 short:grid-cols-[1fr_auto_1fr]">
-      <TimeReadout />
-      <div className="col-span-2 row-start-2 flex items-center justify-center gap-2 pb-2 cramped:-mt-1 cramped:pb-1 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:pb-0 short:col-span-1 short:col-start-2 short:row-start-1 short:gap-0 short:pb-0">
-        <IconButton label={es.editor.toStart} onClick={() => controller.seekVisible(0)} className="size-12">
-          <JumpStartIcon />
-        </IconButton>
-        <SkipButton label={es.editor.back5} onClick={() => skip(-SKIP)} text={'\u22125'} />
-        <button
-          type="button"
-          aria-label={isPlaying ? es.editor.pause : es.editor.play}
-          aria-busy={status === 'loading'}
-          onClick={() => controller.togglePlay()}
-          className="mx-1 grid size-18 shrink-0 place-items-center rounded-full bg-action text-on-action transition enabled:active:scale-95 short:size-13 cramped:size-14"
-        >
-          {isPlaying ? <PauseIcon className="size-8" /> : <PlayIcon className="size-8" />}
-        </button>
-        <SkipButton label={es.editor.forward5} onClick={() => skip(SKIP)} text="+5" />
-        <LoopButton />
+    <div className="@container shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-y-1 px-4 lg:px-6 lg:py-2 @max-[18rem]:px-2 in-row:grid in-row:grid-cols-[1fr_auto_1fr]">
+        <TimeReadout />
+        <div className="order-last mx-auto flex w-full items-center justify-center gap-2 pb-2 cramped:-mt-1 cramped:pb-1 lg:pb-0 short:w-auto short:gap-0 short:pb-0 @max-[16rem]:flex-wrap @max-[16rem]:gap-1 in-row:order-none in-row:w-auto">
+          <IconButton label={es.editor.toStart} onClick={() => controller.seekVisible(0)} className={SIDE_BUTTON}>
+            <JumpStartIcon />
+          </IconButton>
+          <SkipButton label={es.editor.back5} onClick={() => skip(-SKIP)} text={'\u22125'} />
+          <button
+            type="button"
+            aria-label={isPlaying ? es.editor.pause : es.editor.play}
+            aria-busy={status === 'loading'}
+            onClick={() => controller.togglePlay()}
+            className="mx-1 grid size-18 shrink-0 place-items-center rounded-full bg-action text-on-action transition enabled:active:scale-95 short:size-13 cramped:size-14 @max-[16rem]:size-14"
+          >
+            {isPlaying ? <PauseIcon className="size-8" /> : <PlayIcon className="size-8" />}
+          </button>
+          <SkipButton label={es.editor.forward5} onClick={() => skip(SKIP)} text="+5" />
+          <LoopButton />
+        </div>
+        <ZoomButtons />
       </div>
-      <ZoomButtons />
     </div>
   );
 }
@@ -54,7 +57,7 @@ function LoopButton() {
     else showToast(loopName(controller.startLoop(), selectedId));
   };
   return (
-    <IconButton label={label} aria-pressed={loop !== null} onClick={toggle} className={`size-12 ${loop ? 'bg-action text-on-action hover:bg-action' : ''}`}>
+    <IconButton label={label} aria-pressed={loop !== null} onClick={toggle} className={`${SIDE_BUTTON} ${loop ? 'bg-action text-on-action hover:bg-action' : ''}`}>
       <LoopIcon />
     </IconButton>
   );
@@ -82,7 +85,7 @@ function TimeReadout() {
 
 function SkipButton({ label, text, onClick }: { label: string; text: string; onClick: () => void }) {
   return (
-    <IconButton label={label} onClick={onClick} className="tabular size-12 font-display text-xl font-bold">
+    <IconButton label={label} onClick={onClick} className={`tabular font-display text-xl font-bold ${SIDE_BUTTON}`}>
       {text}
     </IconButton>
   );
@@ -94,7 +97,8 @@ function ZoomButtons() {
   const { view, width } = useStore(controller.view);
   const isWide = canZoomOut(view, { width, total });
   return (
-    <div className="-mr-2 flex justify-self-end">
+    // Sin lugar se acerca y se aleja pellizcando, como siempre.
+    <div className="-mr-2 flex justify-self-end squeezed:hidden">
       <IconButton label={es.editor.zoomOut} disabled={!isWide} onClick={() => controller.zoom(1 / ZOOM_STEP)}>
         <ZoomOutIcon />
       </IconButton>

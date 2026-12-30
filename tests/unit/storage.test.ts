@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, lockProject, projectsRepo, sourcesRepo } from '@/core/db';
 import { claimExportName, cleanupExports } from '@/core/export/exportStore';
 import { acquireLock, heldLocks } from '@/core/locks';
-import { collectGarbage, deletePcm, isQuotaError, isStorageSupported, listPcm, openPcmReader, openPcmWriter } from '@/core/storage';
+import { claimImports, collectGarbage, deletePcm, isQuotaError, isStorageSupported, listPcm, openPcmReader, openPcmWriter } from '@/core/storage';
 import type { Project, Source, SourceAnalysis } from '@/domain/project';
 import { stubLocalStorage, stubLocks } from '../helpers/fakeBrowser';
 import { stubOpfs } from '../helpers/fakeOpfs';
@@ -347,5 +347,35 @@ describe('collectGarbage', () => {
     expect((await db.sources.toCollection().primaryKeys()).toSorted()).toEqual(['recent', 'src-used', 'unused']);
     expect((await db.analyses.toCollection().primaryKeys()).toSorted()).toEqual(['recent', 'src-used', 'unused']);
     expect((await listPcm()).map(({ sourceId }) => sourceId).toSorted()).toEqual(['importing', 'recent', 'src-used', 'unused']);
+  });
+
+  it('lo que dejó una importación cortada recién se borra enseguida, salvo que alguna pestaña esté importando', async () => {
+    const files = stubOpfs();
+    stubLocks();
+    const now = Date.now();
+    files.set('orphan.s16', { bytes: new Uint8Array(4), lastModified: now });
+    const [first, second] = [await claimImports(), await claimImports()];
+    await collectGarbage(now);
+    first();
+    await collectGarbage(now);
+    expect(files.size).toBe(1);
+    second();
+    await vi.waitFor(async () => expect((await heldLocks()).size).toBe(0));
+    await collectGarbage(now);
+    expect(files.size).toBe(0);
+  });
+
+  it('una canción que otra pestaña termina de importar durante la limpieza conserva su audio', async () => {
+    const files = stubOpfs();
+    stubLocks();
+    const now = Date.now();
+    files.set('song.s16', { bytes: new Uint8Array(4), lastModified: now });
+    const { query } = navigator.locks;
+    vi.spyOn(navigator.locks, 'query').mockImplementation(async () => {
+      await sourcesRepo.add(sourceOf('song', now), analysisOf('song'));
+      return query();
+    });
+    await collectGarbage(now);
+    expect(files.size).toBe(1);
   });
 });

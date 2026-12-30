@@ -11,7 +11,6 @@ import { TextField } from '@/ui/Field';
 import { DownloadIcon, ShareIcon } from '@/ui/icons';
 import { Segmented } from '@/ui/Segmented';
 import { Sheet } from '@/ui/Sheet';
-import { showToast } from '@/ui/toast';
 import { FilePlayer } from './FilePlayer';
 import { useExport, type ExportState } from './useExport';
 
@@ -37,9 +36,12 @@ export function ExportSheet({ project, sources, analyses, clipId, onClose }: Exp
   const [format, setFormat] = useState<'mp3' | 'wav'>('mp3');
   const [mp3Quality, setMp3Quality] = useState<Mp3Quality>(320);
   const [wavQuality, setWavQuality] = useState<WavQuality>(16);
-  const [fileName, setFileName] = useState(project.name);
+  const [typedName, setTypedName] = useState<string | null>(null);
 
   const onlyClipId = part === 'block' && clipId ? clipId : undefined;
+  // Con el mismo nombre, un bloque se confundiría con la pieza entera o la pisaría.
+  const suggestedName = onlyClipId ? es.export.blockName(project.name, project.clips.findIndex(({ id }) => id === onlyClipId) + 1) : project.name;
+  const fileName = typedName ?? suggestedName;
   const frames = layoutProject(onlyClipId ? soloProject(project, onlyClipId) : project).total;
   const target = format === 'mp3' ? ({ format, quality: mp3Quality } as const) : ({ format, quality: wavQuality } as const);
   const run = () => void start({ ...target, project, sources, analyses, onlyClipId, fileName });
@@ -83,7 +85,7 @@ export function ExportSheet({ project, sources, analyses, clipId, onClose }: Exp
             <Segmented label={es.export.quality} className="bg-bg text-sm" options={WAV_OPTIONS} value={String(wavQuality)} onChange={(value) => setWavQuality(Number(value) as WavQuality)} />
           )}
         </div>
-        <TextField label={es.export.fileName} value={fileName} maxLength={100} enterKeyHint="done" onChange={(event) => setFileName(event.target.value)} />
+        <TextField label={es.export.fileName} value={fileName} maxLength={100} enterKeyHint="done" onChange={(event) => setTypedName(event.target.value)} />
         <p className="tabular text-sm">{es.export.summary(formatTime(frames), formatBytes(estimateExportSize(frames, target.format, target.quality)))}</p>
       </div>
     </Sheet>
@@ -96,6 +98,8 @@ function Working({ progress, onCancel }: { progress: number; onCancel: () => voi
     <Sheet
       title={es.export.working}
       onClose={onCancel}
+      keepOnBackdrop
+      keepOnEscape
       footer={
         <Button variant="secondary" onClick={onCancel} className="w-full">
           {es.common.cancel}
@@ -116,12 +120,14 @@ function Working({ progress, onCancel }: { progress: number; onCancel: () => voi
 function Done({ result, onAgain, onClose }: { result: Extract<ExportState, { step: 'done' }>; onAgain: () => void; onClose: () => void }) {
   const { file, url, frames } = result;
   const canShare = canShareFile(file);
+  const [hasShareFailed, setHasShareFailed] = useState(false);
   // Directo desde el toque: después de esperar algo, el sistema no abre el menú.
   const share = () => {
-    void shareFile(file).catch(() => showToast(es.export.shareFailed));
+    setHasShareFailed(false);
+    void shareFile(file).catch(() => setHasShareFailed(true));
   };
   return (
-    <Sheet title={es.export.ready} onClose={onClose}>
+    <Sheet title={es.export.ready} onClose={onClose} keepOnBackdrop>
       <p className="font-medium break-words">{file.name}</p>
       <p className="tabular mb-4 text-sm text-muted">{es.export.result(formatBytes(file.size), formatTime(frames))}</p>
       <FilePlayer url={url} frames={frames} />
@@ -130,6 +136,11 @@ function Done({ result, onAgain, onClose }: { result: Extract<ExportState, { ste
           <Button icon={<ShareIcon />} onClick={share} className="min-h-13 text-base">
             {es.export.share}
           </Button>
+        )}
+        {hasShareFailed && (
+          <p role="alert" className="text-sm text-muted">
+            {es.export.shareFailed}
+          </p>
         )}
         <Button variant={canShare ? 'secondary' : 'primary'} icon={<DownloadIcon />} onClick={() => downloadFile(file)} className="min-h-13 text-base">
           {es.export.download}

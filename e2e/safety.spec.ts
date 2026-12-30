@@ -175,6 +175,79 @@ test('salir en medio de una importación pregunta, también con Atrás', async (
   expect(studio.errors).toEqual([]);
 });
 
+/** Desde ahora los trabajos no terminan: da tiempo a salir en medio de uno. */
+const holdJobs = (page: Page) =>
+  page.evaluate(() => {
+    window.Worker = class extends Worker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        this.addEventListener('message', (event: MessageEvent<{ type?: string }>) => {
+          if (event.data.type === 'done') event.stopImmediatePropagation();
+        });
+      }
+    };
+  });
+
+test('un toque en el fondo no corta la exportación, y Atrás pregunta antes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const studio = new Studio(page);
+  await studio.importFromHome(tango(4));
+  await saved(page);
+  await holdJobs(page);
+  await page.getByRole('button', { name: 'Exportar', exact: true }).click();
+  await page.getByRole('button', { name: 'Crear archivo' }).click();
+  const working = page.getByRole('dialog', { name: 'Creando el archivo' });
+  await expect(working).toBeVisible();
+  await page.mouse.click(195, 30);
+  await expect(working).toBeVisible();
+
+  const leaving = page.getByRole('dialog', { name: '¿Salir del proyecto?' });
+  await page.goBack();
+  await expect(leaving).toContainText('Se cancela el archivo que se está creando');
+  await leaving.getByRole('button', { name: 'Quedarme' }).click();
+  await expect(leaving).toHaveCount(0);
+  await expect(working).toBeVisible();
+
+  // El Atrás de Android llega como Escape. Repetido y sin tocar nada en el medio, Chrome cierra el diálogo igual.
+  const closes = await working.evaluateHandle((dialog) => {
+    const seen = { count: 0 };
+    dialog.addEventListener('close', () => (seen.count += 1));
+    return seen;
+  });
+  for (let press = 0; press < 5; press += 1) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await expect(working).toBeVisible();
+    expect(await working.evaluate((dialog) => dialog.matches(':modal'))).toBe(true);
+  }
+  // Si no, la prueba no pasó por el cierre forzado.
+  expect(await closes.evaluate(({ count }) => count)).toBeGreaterThan(0);
+
+  // Cancelada, ya no hay por qué preguntar.
+  await working.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.getByRole('dialog', { name: 'Exportar' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL('/');
+  expect(studio.errors).toEqual([]);
+});
+
+test('un toque en el fondo no descarta el archivo listo, y la cruz sí lo cierra', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const studio = new Studio(page);
+  await studio.importFromHome(tango(4));
+  await studio.export('MP3');
+  const done = page.getByRole('dialog', { name: 'Tu archivo está listo' });
+  await page.mouse.click(195, 30);
+  await expect(done).toBeVisible();
+  expect((await done.getByRole('slider').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await done.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(done).toHaveCount(0);
+
+  await studio.export('MP3');
+  await page.keyboard.press('Escape');
+  await expect(done).toHaveCount(0);
+});
+
 test('seleccionar texto y soltar afuera no cierra el panel; tocar el fondo sí', async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 800 });
   const studio = new Studio(page);

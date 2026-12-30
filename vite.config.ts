@@ -52,7 +52,7 @@ export default defineConfig({
       injectRegister: false,
       registerType: 'prompt',
       strategies: 'generateSW',
-      includeAssets: ['icons/*', 'fonts/*.woff2', 'theme-init.js'],
+      includeAssets: ['icons/*', 'fonts/*.woff2', 'theme-init.js', 'boot-check.js'],
       workbox: {
         globPatterns: ['**/*.{js,css,html,woff2,svg,png,wasm}'],
         globIgnores: ['assets/404.html'],

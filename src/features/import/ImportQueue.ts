@@ -1,6 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { importAudioFile, ImportError } from '@/core/import';
-import { requestPersistence } from '@/core/storage';
+import { startJob } from '@/core/jobs';
+import { claimImports, requestPersistence } from '@/core/storage';
 import { createId } from '@/domain/id';
 import type { Source } from '@/domain/project';
 
@@ -63,7 +64,11 @@ export class ImportQueue {
   async #run(): Promise<void> {
     if (this.#isRunning) return;
     this.#isRunning = true;
+    const finish = startJob('import');
+    const release = await claimImports();
     for (let next = this.#next(); next; next = this.#next()) await this.#import(...next);
+    release();
+    finish();
     this.#isRunning = false;
   }
 

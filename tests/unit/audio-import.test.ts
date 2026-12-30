@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { dbToGain } from '@/core/audio/pcm';
 import { Analyzer } from '@/core/import/analyzer';
@@ -6,7 +7,7 @@ import { importToStorage } from '@/core/import/importToStorage';
 import { Resampler } from '@/core/import/resampler';
 import { openPcmReader } from '@/core/storage';
 import { integratedLoudness } from '@/domain/loudness';
-import { concat, id3Tag, mp3File, wavFile, type WavEncoding } from '../helpers/audioFiles';
+import { apeTag, concat, id3Tag, mp3File, randomBytes, wav64File, wavFile, type WavEncoding } from '../helpers/audioFiles';
 import { dominantFrequency, maxDifference, noise, RATE, rms, sine, toneAmplitude, toPcm } from '../helpers/audioSignals';
 import { stubOpfs } from '../helpers/fakeOpfs';
 
@@ -24,6 +25,10 @@ async function importBytes(...parts: Uint8Array<ArrayBuffer>[]): Promise<Importe
   expect(pcm.length).toBe(decoded.frames * 2);
   return { ...decoded, pcm, left: channel(0), right: channel(1) };
 }
+
+const text = (value: string) => new TextEncoder().encode(value);
+
+const isSameAudio = (a: Imported, b: Imported) => Buffer.compare(Buffer.from(a.pcm.buffer), Buffer.from(b.pcm.buffer)) === 0;
 
 const left = noise(20_000, 0.5, 1);
 const right = noise(20_000, 0.5, 2);
@@ -56,6 +61,33 @@ describe('WAV', () => {
     expect((await importBytes(wavFile([left, right], { declaredBytes }))).pcm).toEqual(toPcm(left, right));
   });
 
+  it('con un tamaño declarado de 0 no toma por audio los datos que siguen', async () => {
+    const list = concat([text('LIST'), new Uint8Array([33, 0, 0, 0]), new Uint8Array(34).fill(0x41)]);
+    const bext = concat([text('bext'), new Uint8Array([6, 0, 0, 0]), new Uint8Array(6)]);
+    for (const metadata of [list, concat([list, bext])]) {
+      await expect(importBytes(wavFile([new Float32Array()]), metadata)).rejects.toMatchObject({ code: 'empty' });
+    }
+  });
+
+  it.each(['RF64', 'BW64'])('%s: el tamaño de 64 bits separa el audio de los datos que siguen', async (container) => {
+    const unknown = wavFile([left, right], { declaredBytes: 0xffffffff, trailing: 600 });
+    expect((await importBytes(wav64File(unknown, 80_000, container))).pcm).toEqual(toPcm(left, right));
+    // El de 32 bits, si está, es el que vale.
+    expect((await importBytes(wav64File(wavFile([left, right], { trailing: 600 }), 0, container))).pcm).toEqual(toPcm(left, right));
+  });
+
+  it('un tamaño de 64 bits que no se completó o es más de lo que hay lee hasta el final', async () => {
+    const unknown = wavFile([left, right], { declaredBytes: 0xffffffff });
+    for (const dataBytes of [0, 2 ** 40, 2n ** 64n - 1n]) {
+      expect((await importBytes(wav64File(unknown, dataBytes))).pcm).toEqual(toPcm(left, right));
+    }
+  });
+
+  it('un RIFF común no usa el tamaño de 64 bits', async () => {
+    const unknown = wavFile([left, right], { declaredBytes: 0xffffffff });
+    expect((await importBytes(wav64File(unknown, 400, 'RIFF'))).frames).toBe(20_000);
+  });
+
   it('descarta un último frame incompleto', async () => {
     expect((await importBytes(wavFile([left, right]).slice(0, -3))).frames).toBe(19_999);
   });
@@ -86,6 +118,60 @@ describe('MP3', () => {
     expect(Buffer.compare(Buffer.from(tagged.pcm.buffer), Buffer.from(plain.pcm.buffer))).toBe(0);
   });
 
+  // Una imagen dentro de la etiqueta final: el decodificador encuentra ahí cuadros falsos.
+  it.each(['nada', 'ID3v1', 'Lyrics3 e ID3v1'])('una etiqueta APE al final, seguida de %s, no suena', async (after) => {
+    const file = await mp3File([tone]);
+    const plain = await importBytes(file);
+    const lyrics = concat([text('LYRICSBEGIN'), randomBytes(5000, 3), text('005011LYRICS200')]);
+    const id3v1 = concat([text('TAG'), new Uint8Array(125)]);
+    const rest = { nada: [], ID3v1: [id3v1], 'Lyrics3 e ID3v1': [lyrics, id3v1] }[after]!;
+    for (const hasHeader of [true, false]) {
+      const tagged = await importBytes(file, apeTag(randomBytes(200_000), hasHeader), ...rest);
+      expect(tagged.frames).toBe(plain.frames);
+      expect(isSameAudio(tagged, plain)).toBe(true);
+    }
+  });
+
+  it('un final que parece una etiqueta pero dice un tamaño imposible no recorta nada', async () => {
+    const file = await mp3File([tone]);
+    const footer = apeTag(new Uint8Array(), false);
+    new DataView(footer.buffer).setUint32(12, 0x7fffffff, true);
+    expect(isSameAudio(await importBytes(file, footer), await importBytes(file))).toBe(true);
+  });
+
+  it('encuentra el comienzo después de mucho relleno', async () => {
+    const file = await mp3File([tone]);
+    const padded = await importBytes(id3Tag(1000), new Uint8Array(700_000), file);
+    expect(isSameAudio(padded, await importBytes(file))).toBe(true);
+  });
+
+  it('si la frecuencia cambia en el medio, cada parte conserva su duración y su nota', async () => {
+    const seconds = 5.2;
+    const [first, second] = [await mp3File([sine(RATE * seconds, 440, 0.4)]), await mp3File([sine(48_000 * seconds, 440, 0.4, 48_000)], { rate: 48_000 })];
+    const alone = (await importBytes(first)).frames + (await importBytes(second)).frames;
+    for (const parts of [[first, second], [second, first]]) {
+      const audio = await importBytes(...parts);
+      // En la unión el decodificador pierde un cuadro.
+      expect(Math.abs(audio.frames - alone)).toBeLessThan(1400);
+      for (const at of [1, 4, 6, 9]) expect(dominantFrequency(audio.left, at * RATE)).toBeCloseTo(440, 0);
+    }
+  });
+
+  it('un cuadro dañado que dice otra frecuencia no cambia lo demás', async () => {
+    const file = await mp3File([sine(RATE * 6, 440, 0.4)]);
+    const damaged = file.slice();
+    let offset = 0;
+    // El último que entra en el primer pedazo que se decodifica.
+    for (let i = 0; i < 104; i += 1) offset += Math.floor((144 * 192_000) / RATE) + ((file[offset + 2]! >> 1) & 1);
+    expect([file[offset], file[offset + 1]]).toEqual([0xff, 0xfb]);
+    // De 44,1 a 48 kHz.
+    damaged[offset + 2] = (file[offset + 2]! & 0xf3) | 0x04;
+    const [audio, clean] = [await importBytes(damaged), await importBytes(file)];
+    expect(audio.frames).toBe(clean.frames);
+    expect(maxDifference(audio.left, clean.left, 0, 90 * 1152)).toBe(0);
+    expect(maxDifference(audio.left, clean.left, 115 * 1152)).toBeLessThan(0.001);
+  });
+
   it('convierte otras frecuencias', async () => {
     const audio = await importBytes(await mp3File([sine(48_000 * 3, 440, 0.4, 48_000)], { rate: 48_000 }));
     expect(audio.originalSampleRate).toBe(48_000);
@@ -94,14 +180,14 @@ describe('MP3', () => {
   });
 });
 
-const text = (value: string) => new TextEncoder().encode(value);
-
 describe('archivos que no sirven', () => {
   it.each<[string, Uint8Array<ArrayBuffer>, string]>([
     ['vacío', new Uint8Array(), 'empty'],
     ['un WAV sin audio', wavFile([new Float32Array()]), 'empty'],
     ['un M4A', concat([new Uint8Array([0, 0, 0, 32]), text('ftypM4A '), new Uint8Array(5000)]), 'unsupported'],
     ['texto', text('hola '.repeat(2000)), 'unsupported'],
+    ['datos cualquiera', randomBytes(3_000_000), 'unsupported'],
+    ['un M4A con su audio', concat([new Uint8Array([0, 0, 0, 32]), text('ftypM4A '), randomBytes(900_000, 5)]), 'unsupported'],
     ['un WAV cortado antes del audio', wavFile([left]).slice(0, 30), 'corrupt'],
     ['un WAV comprimido', wavFile([left]).with(20, 0x55) as Uint8Array<ArrayBuffer>, 'unsupported'],
   ])('%s', async (_name, bytes, code) => {
@@ -196,6 +282,16 @@ describe('Analyzer', () => {
     expect(peak).toBe(1);
   });
 
+  // Las canciones viejas, sin huella, se reconocen porque el análisis coincide valor por valor.
+  it('da siempre los mismos valores, bit por bit', () => {
+    const hash = createHash('sha256');
+    for (const [seed, amplitude] of [[1, 0.9], [2, 0.01]] as const) {
+      const { peaks, loudnessBlocks, peak } = analyze(noise(RATE * 5 + 77, amplitude, seed), noise(RATE * 5 + 77, amplitude / 2, seed + 10), 4096);
+      hash.update(peaks).update(new Uint8Array(loudnessBlocks.buffer)).update(String(peak));
+    }
+    expect(hash.digest('hex')).toBe('c36d5abe0953f9d7b40796d758d176804a7291a117e1ddc8fa6ca02f12879c75');
+  });
+
   it('descarta el último bloque de volumen si está incompleto', () => {
     expect(analyze(new Float32Array(4410 * 3 + 100)).loudnessBlocks.length).toBe(3);
   });
@@ -222,6 +318,43 @@ describe('importToStorage', () => {
     const files = stubOpfs();
     await expect(importToStorage(file, 'song', { signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'aborted' });
     expect(files.size).toBe(0);
+  });
+
+  it.each<[string, () => unknown, string]>([
+    ['el archivo no se puede leer', () => new DOMException('', 'NotReadableError'), 'unreadable'],
+    ['el archivo ya no está', () => new DOMException('', 'NotFoundError'), 'unreadable'],
+    ['no alcanza la memoria', () => new RangeError('Array buffer allocation failed'), 'unknown'],
+    ['falla el decodificador', () => new WebAssembly.RuntimeError('unreachable'), 'corrupt'],
+  ])('si %s, lo dice', async (_name, cause, code) => {
+    const files = stubOpfs();
+    const file = new Blob([wavFile([left, right])]);
+    const slice = file.slice.bind(file);
+    // Las cabeceras se leen; falla recién al leer el audio.
+    file.slice = (from, to) => (from! < 44 ? slice(from, to) : Object.assign(slice(0, 0), { arrayBuffer: () => Promise.reject(cause()) }));
+    await expect(importToStorage(file, 'song', {})).rejects.toMatchObject({ code });
+    expect(files.size).toBe(0);
+  });
+
+  it('si falla el almacenamiento mientras escribe, no culpa al archivo', async () => {
+    stubOpfs();
+    const failing = vi.fn(() => {
+      throw new DOMException('', 'InvalidStateError');
+    });
+    const { getDirectory } = navigator.storage;
+    navigator.storage.getDirectory = async () => {
+      const root = await getDirectory();
+      const folder = await root.getDirectoryHandle('pcm');
+      const { getFileHandle } = folder;
+      folder.getFileHandle = async (...args) => {
+        const handle = (await getFileHandle(...args)) as FileSystemFileHandle & { createSyncAccessHandle: () => Promise<object> };
+        const { createSyncAccessHandle } = handle;
+        handle.createSyncAccessHandle = async () => ({ ...(await createSyncAccessHandle()), write: failing });
+        return handle;
+      };
+      return root;
+    };
+    await expect(importToStorage(new Blob([wavFile([left, right])]), 'song', {})).rejects.toMatchObject({ code: 'unknown' });
+    expect(failing).toHaveBeenCalled();
   });
 
   it('avisa antes de escribir si no hay lugar, y si no hay almacenamiento', async () => {

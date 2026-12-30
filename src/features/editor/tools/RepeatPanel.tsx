@@ -27,6 +27,7 @@ export function RepeatPanel({ clip }: ClipPanelProps) {
         format={formatRepeat}
         onChange={preview}
         onCommit={() => controller.commit()}
+        onCancel={() => controller.cancelPreview()}
       />
       <Chips
         label={es.panel.presets(es.panel.repeatLabel)}
